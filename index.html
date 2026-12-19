@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Oracle X — Living Desk (Simulation)</title>
   <style>
     :root {
@@ -17,8 +17,8 @@
       --muted: #94a3b8;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); touch-action: none; }
-    #renderCanvas { width: 100%; height: 100%; display: block; outline: none; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); }
+    #renderCanvas { width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
 
     /* Top Bar */
     .hud-top {
@@ -57,6 +57,18 @@
     .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
     .log-entry { font-size: 11px; color: var(--muted); padding: 2px 0; line-height: 1.35; }
     .log-entry b { color: var(--text); }
+    @media (pointer: coarse), (max-width: 720px) {
+      .controls-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+      .btn { min-height: 40px; display: grid; place-items: center; }
+      .hud-bottom { bottom: max(10px, env(safe-area-inset-bottom)); }
+      .card { max-height: min(127px, 16vh); }
+    }
+    @media (max-height: 520px) {
+      .controls-group { display: flex; width: auto; }
+      .btn { min-height: 34px; }
+      .hud-bottom { grid-template-columns: 1fr 1fr; }
+      .card { max-height: 22vh; }
+    }
     #fallback2d {
       display: none; position: fixed; inset: 0; background: var(--bg); color: var(--text);
       padding: 24px; z-index: 99; flex-direction: column; gap: 12px; justify-content: center; align-items: center; text-align: center;
@@ -68,8 +80,9 @@
   <canvas id="renderCanvas" aria-label="Oracle X Living Desk 3D Command Center"></canvas>
 
   <div id="fallback2d">
-    <h2>WebGL Unavailable — 2D Dashboard Fallback</h2>
-    <p>Your browser disabled WebGL. Oracle X read-only telemetry remains active in 2D mode.</p>
+    <h2>Living Desk · Simulation only</h2>
+    <p>The 3D scene could not start. Check your connection and WebGL support.</p>
+    <button class="btn" onclick="location.reload()">Retry</button>
   </div>
 
   <div class="hud-top">
@@ -144,7 +157,7 @@
     // 2. ENGINE & RIGHT-HANDED SCENE SETUP (Section 13)
     // =========================================================================
     const canvas = document.getElementById("renderCanvas");
-    if (!BABYLON.Engine.isSupported()) {
+    if (!window.BABYLON || !BABYLON.Engine.isSupported()) {
       document.getElementById("fallback2d").style.display = "flex";
       return;
     }
@@ -167,12 +180,15 @@
     scene.useRightHandedSystem = true;
     scene.clearColor = new BABYLON.Color4(0.02, 0.03, 0.06, 1);
 
-    const camera = new BABYLON.ArcRotateCamera("cam", Math.PI / 2, 1.15, isMobile ? 10.5 : 8.5, new BABYLON.Vector3(0, 1.1, 0), scene);
+    // Fit all four terminals on narrow screens without overriding manual zoom.
+    const overviewRadius = () => Math.max(10, 8.3 * canvas.clientHeight / canvas.clientWidth);
+    let fittedRadius = overviewRadius();
+    const camera = new BABYLON.ArcRotateCamera("cam", Math.PI / 4, 0.88, fittedRadius, new BABYLON.Vector3(0, 0.6, 0), scene);
     camera.attachControl(canvas, true);
     camera.lowerBetaLimit = 0.45;
     camera.upperBetaLimit = 1.48;
     camera.lowerRadiusLimit = 4.0;
-    camera.upperRadiusLimit = 16.0;
+    camera.upperRadiusLimit = Math.max(16, fittedRadius);
     camera.wheelPrecision = 30;
     camera.pinchPrecision = 40;
 
@@ -213,6 +229,7 @@
         this.label = label;
         this.colorHex = colorHex;
         this.reservedBy = null;
+        this.requestedBy = null;
         this.value = 50 + Math.random() * 40;
         this.history = Array.from({ length: 18 }, () => 30 + Math.random() * 50);
 
@@ -233,6 +250,7 @@
         const screen = BABYLON.MeshBuilder.CreatePlane(`screen_${id}`, { width: 1.4, height: 0.88 }, scene);
         screen.position = new BABYLON.Vector3(0, 1.38, 0);
         screen.parent = this.root;
+        screen.billboardMode = BABYLON.Mesh.BILLBOARDMODE_Y;
         const sMat = new BABYLON.StandardMaterial(`sMat_${id}`, scene);
         sMat.emissiveTexture = this.tex;
         sMat.diffuseColor = BABYLON.Color3.Black();
@@ -244,6 +262,7 @@
         // Interaction Anchor (where agent stands) & Touch Target (where IK hand reaches)
         const forward = new BABYLON.Vector3(Math.sin(rotY), 0, Math.cos(rotY));
         this.standPos = pos.add(forward.scale(1.15));
+        this.exitPos = this.standPos.add(new BABYLON.Vector3(forward.z, 0, -forward.x).scale(1.15));
         this.touchTarget = pos.add(new BABYLON.Vector3(0, 1.25, 0)).add(forward.scale(0.1));
 
         // User Picking
@@ -336,7 +355,8 @@
         this.ikWeight = 0;
         this.blinkTimer = 2 + Math.random() * 3;
         this.recentStations = [];
-        this.urgentQueue = [];
+        this.pendingStation = null;
+        this.exitPos = null;
 
         this.buildRig(cfg.spawn, BABYLON.Color3.FromHexString(cfg.color));
       }
@@ -420,22 +440,34 @@
         this.targetStation = null;
       }
 
+      // One outstanding visit per specialist. Samples still update on every alert.
+      requestVisit(station) {
+        if (this.targetStation === station || this.pendingStation === station) return;
+        if (this.pendingStation) this.pendingStation.requestedBy = null;
+        this.pendingStation = station;
+        station.requestedBy = this.id;
+        // Finish a physical interaction, but redirect a patrol without teleporting.
+        if (this.state === "navigate") {
+          this.releaseStation();
+          this.state = "idle";
+        }
+      }
+
       // Utility Scheduler (called at ~3 Hz)
       decideNextTask(allStations) {
         if (this.state !== "idle") return;
-        if (this.stateTimer > 0 && this.urgentQueue.length === 0) return;
+        if (this.stateTimer > 0 && !this.pendingStation) return;
 
-        let chosen = null;
-        if (this.urgentQueue.length > 0) {
-          const req = this.urgentQueue.shift();
-          const st = allStations.find(s => s.id === req.stationId);
-          if (st && (!st.reservedBy || st.reservedBy === this.id)) chosen = st;
-        }
-
-        if (!chosen) {
+        let chosen = this.pendingStation;
+        if (chosen) {
+          // Keep the request until the current visitor has released the terminal.
+          if (chosen.reservedBy && chosen.reservedBy !== this.id) return;
+          chosen.requestedBy = null;
+          this.pendingStation = null;
+        } else {
           let bestScore = -Infinity;
           for (const st of allStations) {
-            if (st.reservedBy && st.reservedBy !== this.id) continue;
+            if (st.requestedBy || st.reservedBy) continue;
             const dist = BABYLON.Vector3.Distance(this.root.position, st.standPos);
             const relevance = st.id === this.homeStationId ? 0.55 : 0.25;
             const repPenalty = this.recentStations.includes(st.id) ? 0.45 : 0;
@@ -448,6 +480,7 @@
           chosen.reservedBy = this.id;
           this.targetStation = chosen;
           this.state = "navigate";
+          this.stateTimer = 8;
           this.recentStations.push(chosen.id);
           if (this.recentStations.length > 2) this.recentStations.shift();
         } else {
@@ -472,14 +505,25 @@
         let moving = false;
         let targetIK = 0;
 
-        if (this.state === "navigate" && this.targetStation) {
-          const toGoal = this.targetStation.standPos.subtract(this.root.position);
+        if (this.state === "depart" || (this.state === "navigate" && this.targetStation)) {
+          const departing = this.state === "depart";
+          const goal = departing ? this.exitPos : this.targetStation.standPos;
+          const toGoal = goal.subtract(this.root.position);
           toGoal.y = 0;
           const dist = toGoal.length();
 
-          if (dist < 0.16) {
+          if (departing && (dist < 0.16 || this.stateTimer <= 0)) {
+            this.exitPos = null;
+            this.state = "idle";
+            this.stateTimer = 1 + Math.random() * 2.2;
+          } else if (dist < 0.16) {
             this.state = "orient";
             this.stateTimer = 0.6;
+          } else if (this.stateTimer <= 0) {
+            logMsg(this.name, "Path blocked. Releasing " + this.targetStation.label + ".");
+            this.releaseStation();
+            this.state = "idle";
+            this.stateTimer = 1;
           } else {
             moving = true;
             const dir = toGoal.normalize();
@@ -494,7 +538,9 @@
               if (d > 0.001 && d < 1.1) sep.addInPlace(diff.normalize().scale((1.1 - d) * 1.4));
             }
 
-            const vel = dir.add(sep).normalize().scale(this.speed * dt);
+            // Do not let repulsion cancel all forward progress in a narrow aisle.
+            if (sep.length() > 0.8) sep.normalize().scaleInPlace(0.8);
+            const vel = dir.add(sep).normalize().scale(Math.min(dist, this.speed * dt));
             this.root.position.addInPlace(vel);
             const desiredYaw = Math.atan2(vel.x, vel.z);
             this.root.rotation.y = lerpAngle(this.root.rotation.y, desiredYaw, Math.min(1, dt * 7));
@@ -512,9 +558,11 @@
           targetIK = 1;
           if (this.stateTimer <= 0) {
             this.targetStation.pushSample(this.targetStation.value + (Math.random() - 0.48) * 14);
+            // Clear the interaction point so the next visitor can approach.
+            this.exitPos = this.targetStation.exitPos;
             this.releaseStation();
-            this.state = "idle";
-            this.stateTimer = 1.8 + Math.random() * 2.2;
+            this.state = "depart";
+            this.stateTimer = 2;
           }
         }
 
@@ -562,13 +610,15 @@
     eventBus.on(evt => {
       if (evt.type === "market.signal") {
         const ruby = agents.find(a => a.id === "ruby");
-        ruby.urgentQueue.push({ stationId: "momentum" });
-        stations.find(s => s.id === "momentum").pushSample(evt.payload.score * 100);
+        const station = stations.find(s => s.id === "momentum");
+        ruby.requestVisit(station);
+        station.pushSample(evt.payload.score * 100);
         logMsg("Oracle-Sim", `Momentum signal ${evt.payload.symbol} (${(evt.payload.score * 100).toFixed(0)}%) → Ruby`);
       } else if (evt.type === "risk.alert") {
         const emerald = agents.find(a => a.id === "emerald");
-        emerald.urgentQueue.push({ stationId: "risk" });
-        stations.find(s => s.id === "risk").pushSample(evt.payload.riskLevel * 100);
+        const station = stations.find(s => s.id === "risk");
+        emerald.requestVisit(station);
+        station.pushSample(evt.payload.riskLevel * 100);
         logMsg("Oracle-Sim", `Risk alert (${evt.payload.reason}) → Emerald`);
       }
     });
@@ -640,13 +690,22 @@
         const sorted = [...frameTimes].sort((a, b) => a - b);
         const p95 = sorted[Math.floor(sorted.length * 0.95)] || 0;
         perfPill.textContent = `FPS: ${engine.getFps().toFixed(0)} | p95: ${p95.toFixed(1)}ms | Meshes: ${scene.getActiveMeshes().length}`;
-        agentListEl.innerHTML = agents.map(a =>
-          `<div class="agent-row"><span><span class="dot" style="background:${a.colorHex}"></span><b>${a.name}</b> (${a.role})</span><span>${a.state}${a.targetStation ? " → " + a.targetStation.label : ""}</span></div>`
-        ).join("");
+        agentListEl.innerHTML = agents.map(a => {
+          const station = a.targetStation || a.pendingStation;
+          const state = a.pendingStation && a.state === "idle" ? "waiting" : a.state;
+          const status = station ? `${state} → ${station.label}` : state;
+          return `<div class="agent-row"><span><span class="dot" style="background:${a.colorHex}"></span><b>${a.name}</b> (${a.role})</span><span>${status}</span></div>`;
+        }).join("");
       }
     });
 
-    window.addEventListener("resize", () => engine.resize());
+    window.addEventListener("resize", () => {
+      engine.resize();
+      const nextRadius = overviewRadius();
+      camera.upperRadiusLimit = Math.max(16, nextRadius);
+      if (Math.abs(camera.radius - fittedRadius) < 0.01) camera.radius = nextRadius;
+      fittedRadius = nextRadius;
+    });
     logMsg("System", "Oracle X Living Desk initialized (Simulation Mode).");
   })();
   </script>
