@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Oracle X — Rig Lab (Local GLB Viewer)</title>
+  <style>
+    :root {
+      --bg: #05080f;
+      --panel: rgba(9, 15, 28, 0.9);
+      --panel-solid: #0b1220;
+      --border: rgba(56, 189, 248, 0.28);
+      --cyan: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); }
+    #renderCanvas { width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
+
+    /* Top HUD */
+    .hud-top {
+      position: fixed;
+      top: max(10px, env(safe-area-inset-top));
+      left: max(10px, env(safe-area-inset-left));
+      right: max(10px, env(safe-area-inset-right));
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; pointer-events: auto; }
+    .pill {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 11px;
+      line-height: 1.2;
+      white-space: nowrap;
+    }
+    .pill-title { color: var(--cyan); font-weight: 700; letter-spacing: 0.6px; }
+    .btn {
+      background: rgba(15, 23, 42, 0.92);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 7px 11px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      min-height: 36px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      text-decoration: none;
+      user-select: none;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-primary { border-color: rgba(56, 189, 248, 0.7); color: #7dd3fc; }
+    .btn-green { border-color: rgba(16, 185, 129, 0.6); color: #6ee7b7; }
+    .btn-amber { border-color: rgba(245, 158, 11, 0.6); color: #fcd34d; }
+    .btn.active { background: rgba(56, 189, 248, 0.2); border-color: var(--cyan); color: #fff; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    input[type="file"] { display: none; }
+
+    /* Camera Presets */
+    .cam-bar {
+      position: fixed;
+      right: max(10px, env(safe-area-inset-right));
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 15;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .cam-btn {
+      min-width: 54px;
+      min-height: 36px;
+      padding: 6px 8px;
+      font-size: 11px;
+      background: var(--panel);
+      backdrop-filter: blur(8px);
+    }
+
+    /* Error / Info Toast */
+    .banner {
+      position: fixed;
+      top: calc(max(10px, env(safe-area-inset-top)) + 52px);
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 30;
+      max-width: min(560px, calc(100vw - 24px));
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 12px;
+      line-height: 1.4;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+    .banner.show { display: flex; }
+    .banner.error { background: rgba(76, 5, 25, 0.95); border: 1px solid var(--red); color: #fecdd3; }
+    .banner.info { background: rgba(8, 47, 73, 0.95); border: 1px solid var(--cyan); color: #e0f2fe; }
+    .banner button { background: transparent; border: none; color: inherit; font-weight: 700; cursor: pointer; padding: 2px 6px; font-size: 14px; }
+
+    /* Bottom Inspector Drawer */
+    .drawer {
+      position: fixed;
+      left: max(10px, env(safe-area-inset-left));
+      right: max(10px, env(safe-area-inset-right));
+      bottom: max(10px, env(safe-area-inset-bottom));
+      z-index: 20;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(10px);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    .drawer-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(5, 8, 15, 0.55);
+    }
+    .tabs { display: flex; gap: 4px; overflow-x: auto; }
+    .tab-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      padding: 6px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      min-height: 34px;
+    }
+    .tab-btn.active { color: var(--cyan); border-color: var(--border); background: rgba(56, 189, 248, 0.12); }
+    .drawer-body {
+      padding: 10px 12px;
+      max-height: 30vh;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    .drawer.collapsed .drawer-body { display: none; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    /* Form & Controls */
+    .control-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; align-items: center; }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    select, input[type="range"] {
+      width: 100%;
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 8px;
+      font-size: 12px;
+      min-height: 36px;
+    }
+    input[type="range"] { padding: 0; min-height: 28px; accent-color: var(--cyan); }
+    .scrub-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+    .time-label { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--cyan); min-width: 96px; text-align: right; }
+
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 6px; }
+    .stat-box {
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px;
+      padding: 7px 9px;
+    }
+    .stat-box .k { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .stat-box .v { font-size: 15px; font-weight: 700; margin-top: 2px; }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .badge-ok { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.4); }
+    .badge-warn { background: rgba(245, 158, 11, 0.18); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.45); }
+
+    .clip-list { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+    .clip-item {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 12px; padding: 5px 8px; border-radius: 6px;
+      background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .report-pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      line-height: 1.4;
+      background: rgba(2, 6, 23, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px;
+      padding: 8px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 140px;
+      overflow-y: auto;
+      margin-top: 8px;
+    }
+    .warn-list { margin-top: 6px; font-size: 11px; color: #fcd34d; padding-left: 16px; }
+
+    #fallback2d {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 99;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+      flex-direction: column;
+      gap: 12px;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+    }
+
+    @media (pointer: coarse), (max-width: 720px) {
+      .hud-top { gap: 5px; }
+      .btn { min-height: 40px; padding: 7px 10px; font-size: 12px; }
+      .cam-bar { top: auto; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 235px); transform: none; flex-direction: row; right: 10px; }
+      .drawer.collapsed ~ .cam-bar { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 58px); }
+      .drawer-body { max-height: 26vh; }
+    }
+    @media (max-height: 520px) {
+      .btn { min-height: 34px; padding: 5px 8px; font-size: 11px; }
+      .drawer-body { max-height: 34vh; }
+      .cam-bar { top: 50%; bottom: auto; transform: translateY(-50%); flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="renderCanvas" aria-label="Oracle X Rig Lab 3D Character Viewer"></canvas>
+
+  <div id="fallback2d">
+    <h2>Rig Lab · 3D Unavailable</h2>
+    <p>WebGL or the pinned Babylon.js scripts could not initialize. Check your connection and WebGL support.</p>
+    <button class="btn btn-primary" onclick="location.reload()">Retry</button>
+  </div>
+
+  <div class="hud-top">
+    <div class="row">
+      <div class="pill pill-title">RIG LAB · LOCAL GLB</div>
+      <div class="pill" id="perfPill">FPS: -- | med: --ms | p95: --ms</div>
+    </div>
+    <div class="row">
+      <label class="btn btn-primary" for="glbInput">Open GLB</label>
+      <input type="file" id="glbInput" accept=".glb,model/gltf-binary" />
+      <button class="btn btn-green" id="btnLoadSample" type="button">Test Rig</button>
+      <button class="btn btn-amber" id="btnExportJson" type="button">Export JSON</button>
+    </div>
+  </div>
+
+  <div class="banner" id="statusBanner" role="status" aria-live="polite">
+    <span id="statusText"></span>
+    <button type="button" id="btnDismissBanner" aria-label="Dismiss message">×</button>
+  </div>
+
+  <div class="drawer" id="inspectorDrawer">
+    <div class="drawer-header">
+      <div class="tabs" role="tablist">
+        <button class="tab-btn active" data-tab="playback" role="tab" type="button">Playback</button>
+        <button class="tab-btn" data-tab="mapping" role="tab" type="button">Idle / Walk</button>
+        <button class="tab-btn" data-tab="stats" role="tab" type="button">Rig Stats</button>
+        <button class="tab-btn" data-tab="report" role="tab" type="button">JSON</button>
+      </div>
+      <button class="btn" id="btnToggleDrawer" type="button" style="min-height:32px;padding:4px 9px;font-size:11px;">Hide</button>
+    </div>
+
+    <div class="drawer-body">
+      <!-- Playback Tab -->
+      <div class="tab-panel active" id="tab-playback">
+        <div class="control-grid">
+          <div class="field">
+            <label for="clipSelect">Active Clip</label>
+            <select id="clipSelect"><option value="">No clips loaded</option></select>
+          </div>
+          <div class="field">
+            <label for="speedSelect">Speed</label>
+            <select id="speedSelect">
+              <option value="0.25">0.25×</option>
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1.0×</option>
+              <option value="1.5">1.5×</option>
+              <option value="2">2.0×</option>
+            </select>
+          </div>
+          <div class="row" style="align-self:end;">
+            <button class="btn btn-primary" id="btnPlayPause" type="button" disabled>Play</button>
+            <button class="btn active" id="btnLoop" type="button" disabled>Loop: On</button>
+          </div>
+        </div>
+        <div class="scrub-row">
+          <input type="range" id="scrubSlider" min="0" max="1000" value="0" disabled aria-label="Animation scrub timeline" />
+          <span class="time-label" id="timeReadout">0.00s / 0.00s</span>
+        </div>
+      </div>
+
+      <!-- Idle / Walk Mapping Tab -->
+      <div class="tab-panel" id="tab-mapping">
+        <div class="control-grid">
+          <div class="field">
+            <label for="idleMapSelect">Idle Clip <span id="idleBadge" class="badge badge-warn">Missing</span></label>
+            <select id="idleMapSelect"><option value="">(None / Missing)</option></select>
+          </div>
+          <div class="field">
+            <label for="walkMapSelect">Walk Clip <span id="walkBadge" class="badge badge-warn">Missing</span></label>
+            <select id="walkMapSelect"><option value="">(None / Missing)</option></select>
+          </div>
+        </div>
+        <div class="clip-list" id="clipList"></div>
+      </div>
+
+      <!-- Rig Stats Tab -->
+      <div class="tab-panel" id="tab-stats">
+        <div class="stats-grid">
+          <div class="stat-box"><div class="k">Height</div><div class="v" id="statHeight">--</div></div>
+          <div class="stat-box"><div class="k">Meshes</div><div class="v" id="statMeshes">0</div></div>
+          <div class="stat-box"><div class="k">Skeletons</div><div class="v" id="statSkeletons">0</div></div>
+          <div class="stat-box"><div class="k">Bones</div><div class="v" id="statBones">0</div></div>
+          <div class="stat-box"><div class="k">Morphs</div><div class="v" id="statMorphs">0</div></div>
+          <div class="stat-box"><div class="k">Clips</div><div class="v" id="statClips">0</div></div>
+        </div>
+        <ul class="warn-list" id="warnList"></ul>
+      </div>
+
+      <!-- JSON Report Tab -->
+      <div class="tab-panel" id="tab-report">
+        <div class="row">
+          <button class="btn btn-amber" id="btnDownloadReport2" type="button">Download Report</button>
+          <button class="btn btn-primary" id="btnCopyReport" type="button">Copy JSON</button>
+        </div>
+        <pre class="report-pre" id="reportPreview">{}</pre>
+      </div>
+    </div>
+  </div>
+
+  <div class="cam-bar" aria-label="Camera presets">
+    <button class="btn cam-btn" id="camFront" type="button">Front</button>
+    <button class="btn cam-btn" id="camSide" type="button">Side</button>
+    <button class="btn cam-btn" id="camBack" type="button">Back</button>
+    <button class="btn cam-btn btn-primary" id="camReset" type="button">Reset</button>
+  </div>
+
+  <!-- Pinned matching Babylon.js + glTF loader versions -->
+  <script src="https://cdn.jsdelivr.net/npm/babylonjs@7.30.0/babylon.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/babylonjs-loaders@7.30.0/babylonjs.loaders.min.js"></script>
+  <script src="./rig-lab-core.js"></script>
+  <script>
+  (() => {
+    "use strict";
+
+    const Core = window.RigLabCore;
+    const canvas = document.getElementById("renderCanvas");
+    if (!window.BABYLON || !BABYLON.Engine.isSupported() || !Core) {
+      document.getElementById("fallback2d").style.display = "flex";
+      return;
+    }
+
+    // =========================================================================
+    // 1. SINGLETON ENGINE, RIGHT-HANDED SCENE, LIGHTING & GROUND REFERENCE
+    // =========================================================================
+    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    const engine = new BABYLON.Engine(canvas, true, {
+      preserveDrawingBuffer: false,
+      stencil: false,
+      powerPreference: "high-performance"
+    });
+    const dpr = window.devicePixelRatio || 1;
+    engine.setHardwareScalingLevel(1 / Math.min(dpr, isMobile ? 1.5 : 2.0));
+
+    const scene = new BABYLON.Scene(engine);
+    scene.useRightHandedSystem = true;
+    scene.clearColor = new BABYLON.Color4(0.024, 0.036, 0.068, 1);
+
+    const camera = new BABYLON.ArcRotateCamera(
+      "rigCam",
+      Math.PI / 2,
+      1.38,
+      4.2,
+      new BABYLON.Vector3(0, 0.85, 0),
+      scene
+    );
+    camera.attachControl(canvas, true);
+    camera.minZ = 0.05;
+    camera.lowerBetaLimit = 0.15;
+    camera.upperBetaLimit = Math.PI / 2 - 0.02;
+    camera.lowerRadiusLimit = 0.5;
+    camera.upperRadiusLimit = 25;
+    camera.wheelPrecision = 40;
+    camera.pinchPrecision = 55;
+
+    // Simple 3-point lighting
+    const hemi = new BABYLON.HemisphericLight("fill", new BABYLON.Vector3(0, 1, 0), scene);
+    hemi.intensity = 0.72;
+    hemi.groundColor = new BABYLON.Color3(0.06, 0.09, 0.15);
+
+    const key = new BABYLON.DirectionalLight("key", new BABYLON.Vector3(-0.5, -1, -0.6), scene);
+    key.intensity = 1.05;
+    key.diffuse = new BABYLON.Color3(0.92, 0.96, 1.0);
+
+    const rim = new BABYLON.DirectionalLight("rim", new BABYLON.Vector3(0.6, -0.4, 0.8), scene);
+    rim.intensity = 0.45;
+    rim.diffuse = new BABYLON.Color3(0.35, 0.78, 1.0);
+
+    // Ground reference disc + 1m / 2m scale rings
+    const ground = BABYLON.MeshBuilder.CreateDisc("groundRef", { radius: 4, tessellation: 48 }, scene);
+    ground.rotation.x = Math.PI / 2;
+    ground.isPickable = false;
+    const groundMat = new BABYLON.StandardMaterial("groundMat", scene);
+    groundMat.diffuseColor = new BABYLON.Color3(0.045, 0.065, 0.11);
+    groundMat.specularColor = new BABYLON.Color3(0.08, 0.16, 0.24);
+    ground.material = groundMat;
+
+    const ringMat = new BABYLON.StandardMaterial("ringMat", scene);
+    ringMat.emissiveColor = new BABYLON.Color3(0.16, 0.5, 0.75);
+    ringMat.disableLighting = true;
+    [1, 2, 4].forEach((diam) => {
+      const ring = BABYLON.MeshBuilder.CreateTorus(
+        `refRing_${diam}`,
+        { diameter: diam, thickness: 0.015, tessellation: 64 },
+        scene
+      );
+      ring.position.y = 0.008;
+      ring.isPickable = false;
+      ring.material = ringMat;
+    });
+
+    // =========================================================================
+    // 2. SESSION STATE & DOM ELEMENTS
+    // =========================================================================
+    const session = new Core.RigSessionManager();
+    const state = {
+      heightMeters: null,
+      meshCount: 0,
+      skeletonCount: 0,
+      boneNames: [],
+      morphCount: 0,
+      clips: [],
+      clipMap: { idle: null, walk: null },
+      groups: [],
+      activeIndex: -1,
+      playing: false,
+      loop: true,
+      speed: 1.0,
+      scrubbing: false,
+      lastFit: { center: { x: 0, y: 0.85, z: 0 }, radius: 4.2, lowerRadiusLimit: 0.5, upperRadiusLimit: 25 }
+    };
+
+    const el = {
+      perfPill: document.getElementById("perfPill"),
+      glbInput: document.getElementById("glbInput"),
+      btnLoadSample: document.getElementById("btnLoadSample"),
+      btnExportJson: document.getElementById("btnExportJson"),
+      btnDownloadReport2: document.getElementById("btnDownloadReport2"),
+      btnCopyReport: document.getElementById("btnCopyReport"),
+      statusBanner: document.getElementById("statusBanner"),
+      statusText: document.getElementById("statusText"),
+      btnDismissBanner: document.getElementById("btnDismissBanner"),
+      drawer: document.getElementById("inspectorDrawer"),
+      btnToggleDrawer: document.getElementById("btnToggleDrawer"),
+      clipSelect: document.getElementById("clipSelect"),
+      speedSelect: document.getElementById("speedSelect"),
+      btnPlayPause: document.getElementById("btnPlayPause"),
+      btnLoop: document.getElementById("btnLoop"),
+      scrubSlider: document.getElementById("scrubSlider"),
+      timeReadout: document.getElementById("timeReadout"),
+      idleMapSelect: document.getElementById("idleMapSelect"),
+      walkMapSelect: document.getElementById("walkMapSelect"),
+      idleBadge: document.getElementById("idleBadge"),
+      walkBadge: document.getElementById("walkBadge"),
+      clipList: document.getElementById("clipList"),
+      statHeight: document.getElementById("statHeight"),
+      statMeshes: document.getElementById("statMeshes"),
+      statSkeletons: document.getElementById("statSkeletons"),
+      statBones: document.getElementById("statBones"),
+      statMorphs: document.getElementById("statMorphs"),
+      statClips: document.getElementById("statClips"),
+      warnList: document.getElementById("warnList"),
+      reportPreview: document.getElementById("reportPreview")
+    };
+
+    function showBanner(message, type) {
+      el.statusText.textContent = message;
+      el.statusBanner.className = `banner show ${type || "info"}`;
+    }
+    el.btnDismissBanner.onclick = () => el.statusBanner.classList.remove("show");
+
+    // Drawer tabs & collapse
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        const panel = document.getElementById(`tab-${btn.dataset.tab}`);
+        if (panel) panel.classList.add("active");
+        if (el.drawer.classList.contains("collapsed")) {
+          el.drawer.classList.remove("collapsed");
+          el.btnToggleDrawer.textContent = "Hide";
+        }
+      };
+    });
+    el.btnToggleDrawer.onclick = () => {
+      const collapsed = el.drawer.classList.toggle("collapsed");
+      el.btnToggleDrawer.textContent = collapsed ? "Show" : "Hide";
+    };
+
+    // =========================================================================
+    // 3. CAMERA FRAMING & PRESETS
+    // =========================================================================
+    function applyCameraPreset(alpha, beta) {
+      const fit = state.lastFit;
+      camera.setTarget(new BABYLON.Vector3(fit.center.x, fit.center.y, fit.center.z));
+      camera.alpha = alpha;
+      camera.beta = beta;
+      camera.radius = fit.radius;
+      camera.lowerRadiusLimit = fit.lowerRadiusLimit;
+      camera.upperRadiusLimit = fit.upperRadiusLimit;
+    }
+
+    document.getElementById("camFront").onclick = () => applyCameraPreset(Math.PI / 2, 1.38);
+    document.getElementById("camSide").onclick = () => applyCameraPreset(0, 1.38);
+    document.getElementById("camBack").onclick = () => applyCameraPreset(-Math.PI / 2, 1.38);
+    document.getElementById("camReset").onclick = () => applyCameraPreset(Math.PI / 2, 1.38);
+
+    function computeVisibleBounds(meshes) {
+      let min = new BABYLON.Vector3(Infinity, Infinity, Infinity);
+      let max = new BABYLON.Vector3(-Infinity, -Infinity, -Infinity);
+      let found = false;
+
+      meshes.forEach((m) => {
+        if (!m || m.getTotalVertices() === 0 || !m.isVisible) return;
+        m.computeWorldMatrix(true);
+        m.refreshBoundingInfo(true);
+        const bb = m.getBoundingInfo().boundingBox;
+        min = BABYLON.Vector3.Minimize(min, bb.minimumWorld);
+        max = BABYLON.Vector3.Maximize(max, bb.maximumWorld);
+        found = true;
+      });
+
+      if (!found) {
+        return {
+          min: new BABYLON.Vector3(-0.5, 0, -0.5),
+          max: new BABYLON.Vector3(0.5, 1.7, 0.5)
+        };
+      }
+      return { min, max };
+    }
+
+    function fitModelToView(container) {
+      let bounds = computeVisibleBounds(container.meshes);
+      // Place lowest visible point on ground reference y = 0
+      const rootNode = container.meshes[0];
+      if (rootNode && Number.isFinite(bounds.min.y)) {
+        rootNode.position.y -= bounds.min.y;
+        bounds = computeVisibleBounds(container.meshes);
+      }
+
+      const aspect = Math.max(0.25, canvas.clientWidth / Math.max(1, canvas.clientHeight));
+      const fit = Core.computeCameraFit(bounds.min, bounds.max, camera.fov, aspect);
+      state.lastFit = fit;
+      state.heightMeters = fit.heightMeters;
+      applyCameraPreset(Math.PI / 2, 1.38);
+    }
+
+    // =========================================================================
+    // 4. ANIMATION PLAYBACK & CLIP MAPPING
+    // =========================================================================
+    function getGroupFps(group) {
+      const ta = group && group.targetedAnimations && group.targetedAnimations[0];
+      return (ta && ta.animation && ta.animation.framePerSecond) || 60;
+    }
+
+    function getGroupDuration(group) {
+      const fps = getGroupFps(group);
+      return Math.max(0, (group.to - group.from) / fps);
+    }
+
+    function stopAllGroups() {
+      state.groups.forEach((g) => {
+        try { g.stop(); } catch (_e) {}
+      });
+      state.playing = false;
+    }
+
+    function selectClip(index, autoPlay) {
+      stopAllGroups();
+      state.activeIndex = index;
+      const group = state.groups[index];
+      if (!group) {
+        el.btnPlayPause.disabled = true;
+        el.btnLoop.disabled = true;
+        el.scrubSlider.disabled = true;
+        el.scrubSlider.value = 0;
+        el.timeReadout.textContent = "0.00s / 0.00s";
+        return;
+      }
+
+      el.btnPlayPause.disabled = false;
+      el.btnLoop.disabled = false;
+      el.scrubSlider.disabled = false;
+      el.clipSelect.value = String(index);
+
+      group.start(state.loop, state.speed, group.from, group.to, false);
+      group.goToFrame(group.from);
+      if (autoPlay) {
+        state.playing = true;
+        el.btnPlayPause.textContent = "Pause";
+      } else {
+        group.pause();
+        state.playing = false;
+        el.btnPlayPause.textContent = "Play";
+      }
+      updateTimeReadout();
+    }
+
+    function updateTimeReadout() {
+      const group = state.groups[state.activeIndex];
+      if (!group) return;
+      const duration = getGroupDuration(group);
+      const span = Math.max(0.0001, group.to - group.from);
+      const anim = group.animatables && group.animatables[0];
+      const currentFrame = anim ? anim.masterFrame : group.from;
+      const frac = BABYLON.Scalar.Clamp((currentFrame - group.from) / span, 0, 1);
+      if (!state.scrubbing) {
+        el.scrubSlider.value = String(Math.round(frac * 1000));
+      }
+      el.timeReadout.textContent = `${(frac * duration).toFixed(2)}s / ${duration.toFixed(2)}s`;
+    }
+
+    el.clipSelect.onchange = () => selectClip(Number(el.clipSelect.value), true);
+    el.speedSelect.onchange = () => {
+      state.speed = Number(el.speedSelect.value) || 1;
+      const group = state.groups[state.activeIndex];
+      if (group) group.speedRatio = state.speed;
+    };
+    el.btnPlayPause.onclick = () => {
+      const group = state.groups[state.activeIndex];
+      if (!group) return;
+      if (state.playing) {
+        group.pause();
+        state.playing = false;
+        el.btnPlayPause.textContent = "Play";
+      } else {
+        if (!group.isStarted) {
+          group.start(state.loop, state.speed, group.from, group.to, false);
+        } else {
+          group.play(state.loop);
+          group.speedRatio = state.speed;
+        }
+        state.playing = true;
+        el.btnPlayPause.textContent = "Pause";
+      }
+    };
+    el.btnLoop.onclick = () => {
+      state.loop = !state.loop;
+      el.btnLoop.textContent = `Loop: ${state.loop ? "On" : "Off"}`;
+      el.btnLoop.classList.toggle("active", state.loop);
+      const group = state.groups[state.activeIndex];
+      if (group) group.loopAnimation = state.loop;
+    };
+
+    el.scrubSlider.addEventListener("pointerdown", () => { state.scrubbing = true; });
+    el.scrubSlider.addEventListener("pointerup", () => { state.scrubbing = false; });
+    el.scrubSlider.addEventListener("input", () => {
+      const group = state.groups[state.activeIndex];
+      if (!group) return;
+      const frac = Number(el.scrubSlider.value) / 1000;
+      const frame = group.from + frac * (group.to - group.from);
+      if (!group.isStarted) {
+        group.start(state.loop, state.speed, group.from, group.to, false);
+        if (!state.playing) group.pause();
+      }
+      group.goToFrame(frame);
+      const duration = getGroupDuration(group);
+      el.timeReadout.textContent = `${(frac * duration).toFixed(2)}s / ${duration.toFixed(2)}s`;
+    });
+
+    function refreshMappingBadges() {
+      const hasIdle = Boolean(state.clipMap.idle);
+      const hasWalk = Boolean(state.clipMap.walk);
+      el.idleBadge.textContent = hasIdle ? "Mapped" : "Missing";
+      el.idleBadge.className = `badge ${hasIdle ? "badge-ok" : "badge-warn"}`;
+      el.walkBadge.textContent = hasWalk ? "Mapped" : "Missing";
+      el.walkBadge.className = `badge ${hasWalk ? "badge-ok" : "badge-warn"}`;
+      refreshReportUi();
+    }
+
+    el.idleMapSelect.onchange = () => {
+      state.clipMap.idle = el.idleMapSelect.value || null;
+      refreshMappingBadges();
+    };
+    el.walkMapSelect.onchange = () => {
+      state.clipMap.walk = el.walkMapSelect.value || null;
+      refreshMappingBadges();
+    };
+
+    // =========================================================================
+    // 5. GLB LOADING, VALIDATION & ATOMIC REPLACEMENT
+    // =========================================================================
+    const frameTimes = [];
+
+    function getCurrentReport() {
+      return Core.buildIntegrationReport({
+        heightMeters: state.heightMeters,
+        boneNames: state.boneNames,
+        clips: state.clips,
+        clipMap: state.clipMap,
+        frameTimesMs: frameTimes
+      });
+    }
+
+    function refreshReportUi() {
+      const report = getCurrentReport();
+      el.reportPreview.textContent = JSON.stringify(report, null, 2);
+      el.warnList.innerHTML = report.warnings
+        .map((w) => `<li>${w.replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]))}</li>`)
+        .join("");
+    }
+
+    function populateInspector(container) {
+      const renderMeshes = container.meshes.filter((m) => m && m.getTotalVertices() > 0);
+      const boneSet = new Set();
+      container.skeletons.forEach((sk) => {
+        (sk.bones || []).forEach((b) => boneSet.add(b.name));
+      });
+      const morphCount = container.morphTargetManagers.reduce(
+        (sum, mgr) => sum + (mgr ? mgr.numTargets : 0),
+        0
+      );
+
+      state.meshCount = renderMeshes.length;
+      state.skeletonCount = container.skeletons.length;
+      state.boneNames = Array.from(boneSet);
+      state.morphCount = morphCount;
+      state.groups = container.animationGroups.slice();
+      state.clips = state.groups.map((g) => ({
+        name: g.name || "Unnamed Clip",
+        durationSeconds: Math.round(getGroupDuration(g) * 1000) / 1000
+      }));
+      state.clipMap = Core.suggestClipMapping(state.clips.map((c) => c.name));
+
+      // Stats
+      el.statHeight.textContent = state.heightMeters !== null ? `${state.heightMeters.toFixed(2)}m` : "--";
+      el.statMeshes.textContent = String(state.meshCount);
+      el.statSkeletons.textContent = String(state.skeletonCount);
+      el.statBones.textContent = String(state.boneNames.length);
+      el.statMorphs.textContent = String(state.morphCount);
+      el.statClips.textContent = String(state.clips.length);
+
+      // Populate clip selects
+      if (state.clips.length === 0) {
+        el.clipSelect.innerHTML = `<option value="">No animation clips</option>`;
+        el.clipList.innerHTML = `<div class="clip-item"><span>No clips in this GLB</span><span class="badge badge-warn">Missing</span></div>`;
+      } else {
+        el.clipSelect.innerHTML = state.clips
+          .map((c, idx) => `<option value="${idx}">${c.name} (${c.durationSeconds.toFixed(2)}s)</option>`)
+          .join("");
+        el.clipList.innerHTML = state.clips
+          .map((c) => `<div class="clip-item"><span>${c.name}</span><span class="time-label">${c.durationSeconds.toFixed(2)}s</span></div>`)
+          .join("");
+      }
+
+      const mapOptions =
+        `<option value="">(None / Missing)</option>` +
+        state.clips.map((c) => `<option value="${c.name}">${c.name}</option>`).join("");
+      el.idleMapSelect.innerHTML = mapOptions;
+      el.walkMapSelect.innerHTML = mapOptions;
+      el.idleMapSelect.value = state.clipMap.idle || "";
+      el.walkMapSelect.value = state.clipMap.walk || "";
+
+      refreshMappingBadges();
+      selectClip(state.clips.length > 0 ? 0 : -1, state.clips.length > 0);
+    }
+
+    async function loadGlbBytes(arrayBuffer, label) {
+      const validation = Core.validateGlbBuffer(arrayBuffer);
+      if (!validation.ok) {
+        showBanner(validation.error, "error");
+        return false;
+      }
+
+      try {
+        const safeFile = new File([arrayBuffer], "local-model.glb", { type: "model/gltf-binary" });
+        const container = await session.replaceAsset(() =>
+          BABYLON.SceneLoader.LoadAssetContainerAsync("", safeFile, scene, null, ".glb")
+        );
+        fitModelToView(container);
+        populateInspector(container);
+        showBanner(
+          `Loaded ${label} · ${state.meshCount} mesh(es), ${state.boneNames.length} bone(s), ${state.clips.length} clip(s).`,
+          "info"
+        );
+        return true;
+      } catch (err) {
+        showBanner(`Could not load GLB: ${err.message || "Unsupported asset"}. Previous model kept active.`, "error");
+        return false;
+      }
+    }
+
+    el.glbInput.addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = "";
+      if (!file) return;
+      try {
+        const buf = await file.arrayBuffer();
+        await loadGlbBytes(buf, "local GLB");
+      } catch (err) {
+        showBanner(`Failed to read local file: ${err.message}`, "error");
+      }
+    });
+
+    el.btnLoadSample.onclick = async () => {
+      const sampleBytes = Core.createOriginalTestRigGlb();
+      await loadGlbBytes(sampleBytes.buffer, "built-in Test Rig");
+    };
+
+    function downloadReport() {
+      const json = JSON.stringify(getCurrentReport(), null, 2);
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "rig-lab-report.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showBanner("Exported rig-lab-report.json (paths and binary data omitted).", "info");
+    }
+
+    el.btnExportJson.onclick = downloadReport;
+    el.btnDownloadReport2.onclick = downloadReport;
+    el.btnCopyReport.onclick = async () => {
+      const json = JSON.stringify(getCurrentReport(), null, 2);
+      try {
+        await navigator.clipboard.writeText(json);
+        showBanner("Copied JSON report to clipboard.", "info");
+      } catch (_err) {
+        showBanner("Clipboard blocked; use Download Report or copy from the JSON preview.", "error");
+      }
+    };
+
+    // =========================================================================
+    // 6. SINGLE RENDER LOOP & PERFORMANCE TELEMETRY
+    // =========================================================================
+    let uiAcc = 0;
+    let pausedForTab = false;
+    document.addEventListener("visibilitychange", () => { pausedForTab = document.hidden; });
+
+    engine.runRenderLoop(() => {
+      if (pausedForTab) return;
+      const dtMs = engine.getDeltaTime();
+      scene.render();
+
+      if (dtMs > 0 && dtMs < 500) {
+        frameTimes.push(dtMs);
+        if (frameTimes.length > 120) frameTimes.shift();
+      }
+
+      if (state.playing) updateTimeReadout();
+
+      uiAcc += dtMs;
+      if (uiAcc >= 500) {
+        uiAcc = 0;
+        const stats = Core.computeFrameStats(frameTimes);
+        const med = stats.medianFrameTimeMs !== null ? `${stats.medianFrameTimeMs.toFixed(1)}ms` : "--";
+        const p95 = stats.p95FrameTimeMs !== null ? `${stats.p95FrameTimeMs.toFixed(1)}ms` : "--";
+        el.perfPill.textContent = `FPS: ${engine.getFps().toFixed(0)} | med: ${med} | p95: ${p95}`;
+        refreshReportUi();
+      }
+    });
+
+    window.addEventListener("resize", () => {
+      engine.resize();
+      if (session.activeContainer) {
+        fitModelToView(session.activeContainer);
+      }
+    });
+
+    // Expose read-only diagnostic hook for browser verification
+    window.__rigLabDebug = () => ({
+      sceneCount: engine.scenes.length,
+      renderLoopCount: session.renderLoopCount,
+      loadCount: session.loadCount,
+      disposeCount: session.disposeCount,
+      report: getCurrentReport()
+    });
+
+    // Load the built-in original test rig on startup so the viewer is immediately testable
+    el.btnLoadSample.click();
+  })();
+  </script>
+</body>
+</html>
