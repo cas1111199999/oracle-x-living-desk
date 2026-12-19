@@ -855,6 +855,7 @@
 
     function selectClip(index, autoPlay) {
       stopAllGroups();
+      state.restorePose?.();
       state.activeIndex = index;
       state.scrubbing = false;
       el.btnPlayPause.textContent = "Play";
@@ -991,6 +992,7 @@
     // =========================================================================
     function populateClips(container) {
       state.groups = container.animationGroups.slice();
+      state.restorePose = RigCore.capturePose(state.groups);
       state.clips = state.groups.map((g) => ({
         name: g.name || "Unnamed Clip",
         durationSeconds: Math.round(getGroupDuration(g) * 1000) / 1000
@@ -1067,14 +1069,14 @@
     // =========================================================================
     // 7. SINGLE RENDER LOOP & RESIZE OBSERVER
     // =========================================================================
+    scene.onBeforeRenderObservable.add(updateFootContactOverlay);
     let pausedForTab = false;
     document.addEventListener("visibilitychange", () => { pausedForTab = document.hidden; });
 
     engine.runRenderLoop(() => {
       if (pausedForTab) return;
-      if (state.playing) syncPlaybackTimeline();
       scene.render();
-      updateFootContactOverlay();
+      if (state.playing) syncPlaybackTimeline();
     });
 
     new ResizeObserver(() => {

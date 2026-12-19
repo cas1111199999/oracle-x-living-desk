@@ -297,7 +297,7 @@
 
   <div class="hud-top">
     <div class="row">
-      <div class="pill pill-title">RIG LAB · LOCAL GLB</div>
+      <a class="pill pill-title" href="./motion-inspector/?operator">Motion Inspector ↗</a>
       <div class="pill" id="perfPill">FPS: -- | med: --ms | p95: --ms</div>
     </div>
     <div class="row">
@@ -657,6 +657,7 @@
 
     function selectClip(index, autoPlay) {
       stopAllGroups();
+      state.restorePose?.();
       state.activeIndex = index;
       state.scrubbing = false;
       el.btnPlayPause.textContent = "Play";
@@ -817,6 +818,7 @@
       state.boneNames = Array.from(boneSet);
       state.morphCount = morphCount;
       state.groups = container.animationGroups.slice();
+      state.restorePose = Core.capturePose(state.groups);
       state.clips = state.groups.map((g) => ({
         name: g.name || "Unnamed Clip",
         durationSeconds: Math.round(getGroupDuration(g) * 1000) / 1000
@@ -941,6 +943,7 @@
     // 6. SINGLE RENDER LOOP & PERFORMANCE TELEMETRY
     // =========================================================================
     let uiAcc = 0;
+    scene.onBeforeRenderObservable.add(updateFootContactOverlay);
     let pausedForTab = false;
     document.addEventListener("visibilitychange", () => { pausedForTab = document.hidden; });
 

@@ -98,8 +98,8 @@
       <button class="btn btn-red" id="btnMomentum">Sim Momentum</button>
       <button class="btn btn-green" id="btnRisk">Sim Risk Alert</button>
       <button class="btn btn-cyan" id="btnQuality">Quality: Auto</button>
-      <label class="btn" for="glbInput">Load GLB</label>
-      <input type="file" id="glbInput" accept=".glb,.gltf" />
+      <label class="btn" id="loadLabel" for="glbInput">Load GLB · Emerald</label>
+      <input type="file" id="glbInput" accept=".glb,model/gltf-binary" />
     </div>
   </div>
 
@@ -205,6 +205,7 @@
     }
     function frameView(target, angle, tilt, radius) {
       following = null;
+      document.getElementById("loadLabel").textContent = "Load GLB · Emerald";
       camera.inertialAlphaOffset = camera.inertialBetaOffset = camera.inertialRadiusOffset = 0;
       camera.inertialPanningX = camera.inertialPanningY = 0;
       camera.setTarget(target);
@@ -381,13 +382,13 @@
     }
 
     // Solve in the agent's local frame. Both joint angles start at vertical down.
-    function armAngles(x, y, z) {
-      const length = Math.max(Math.abs(UPPER - LOWER) + 1e-5, Math.min(UPPER + LOWER, Math.hypot(x, y, z)));
+    function armAngles(x, y, z, upper = UPPER, lower = LOWER) {
+      const length = Math.max(Math.abs(upper - lower) + 1e-5, Math.min(upper + lower, Math.hypot(x, y, z)));
       const angle = (a, b, c) => Math.acos(Math.max(-1, Math.min(1, (a*a + b*b - c*c) / (2*a*b))));
       return {
         yaw: Math.atan2(x, z),
-        pitch: angle(UPPER, length, LOWER) - Math.atan2(Math.hypot(x, z), -y),
-        bend: angle(UPPER, LOWER, length) - Math.PI
+        pitch: angle(upper, length, lower) - Math.atan2(Math.hypot(x, z), -y),
+        bend: angle(upper, lower, length) - Math.PI
       };
     }
 
@@ -398,7 +399,7 @@
       target.y += 0.14 * Math.sin(Math.PI * progress);
       const local = BABYLON.Vector3.TransformCoordinates(target,
         agent.torso.computeWorldMatrix(true).clone().invert()).subtractInPlace(agent.shoulderR.position);
-      const pose = armAngles(local.x, local.y, local.z);
+      const pose = armAngles(local.x, local.y, local.z, -agent.forearmR.position.y, -agent.hand.position.y);
       const weight = smooth(elapsed / 0.62) * smooth((2.6 - elapsed) / 0.62);
       agent.shoulderR.rotation.y = pose.yaw * weight;
       agent.upperArmR.rotation.x = pose.pitch * weight;
@@ -822,19 +823,31 @@
     ];
 
     // Keep the procedural controls as the source of truth and as a loader fallback.
-    async function equip(agent) {
-      const controls = [...agent.root.getChildMeshes(), ...agent.legs.flatMap(leg => Object.values(leg))];
-      const bytes = OperatorRig.build(agent.colorHex);
-      const file = new File([bytes], "operator.glb", { type:"model/gltf-binary" });
+    async function equip(agent, localFile = null) {
+      const ticket = agent.ticket = (agent.ticket || 0) + 1;
+      const controls = agent.controls ||= [...agent.root.getChildMeshes(), ...agent.legs.flatMap(leg => Object.values(leg))];
+      const file = localFile || new File([OperatorRig.build(agent.colorHex)], "operator.glb", { type:"model/gltf-binary" });
       const asset = await BABYLON.SceneLoader.LoadAssetContainerAsync("", file, scene, null, ".glb");
       try {
-        asset.animationGroups.forEach(group => group.stop());
+        if (ticket !== agent.ticket) return asset.dispose();
+        for (const group of [...asset.animationGroups]) {
+          group.stop();
+          group.dispose();
+        }
         asset.meshes.forEach(mesh => {
           mesh.isPickable = false;
           mesh.alwaysSelectAsActiveMesh = true;
         });
         const joint = Object.fromEntries(asset.skeletons[0].bones.map(b => [b.name,b.getTransformNode()]));
         const Q = BABYLON.Quaternion;
+        const lift = localFile ? .069 : 0;
+        const spread = localFile ? .145 : 0;
+        const roll = (name, angle) => {
+          if (angle) {
+            const q = joint[name].rotationQuaternion;
+            Q.RotationYawPitchRoll(0,0,angle).multiplyToRef(q,q);
+          }
+        };
         const rotate = (name,yaw,pitch) => {
           const q = joint[name].rotationQuaternion ||= Q.Identity();
           Q.RotationYawPitchRollToRef(yaw,pitch,0,q);
@@ -842,14 +855,18 @@
         };
         const sync = () => {
           const p = agent.root.position;
-          joint.Hips.position.set(p.x,agent.pelvis.position.y,p.z);
+          joint.Hips.position.set(p.x,agent.pelvis.position.y+lift,p.z);
           const facing = rotate("Hips",agent.root.rotation.y,0);
           rotate("Head",agent.head.rotation.y,agent.head.rotation.x);
-          joint.Visor.scaling.y = agent.visor.scaling.y;
+          if (joint.Visor) joint.Visor.scaling.y = agent.visor.scaling.y;
           rotate("LeftUpperArm",0,agent.armL.rotation.x);
           rotate("LeftForearm",0,-0.15-0.09*agent.strideSpeed);
           rotate("RightUpperArm",agent.shoulderR.rotation.y,agent.upperArmR.rotation.x);
           rotate("RightForearm",0,agent.forearmR.rotation.x);
+          roll("LeftUpperArm",-spread);
+          const reach = agent.state === "reach"
+            ? smooth((2.6-agent.stateTimer)/.62) * smooth(agent.stateTimer/.62) : 0;
+          roll("RightUpperArm",spread*(1-reach));
           // The leg solver gives world directions. Convert to parent-local rotations.
           agent.legs.forEach((leg,i) => {
             const prefix = i ? "Right" : "Left";
@@ -864,7 +881,15 @@
         sync();
         asset.addAllToScene();
         controls.forEach(mesh => { mesh.isVisible = false; });
-        agent.operator = { joint, sync };
+        const previous = agent.operator;
+        // Match the control pivots to the loaded shoulder, elbow and palm.
+        agent.shoulderR.position.copyFrom(joint.RightUpperArm.position);
+        agent.shoulderR.position.y += lift;
+        agent.forearmR.position.copyFrom(joint.RightForearm.position);
+        agent.hand.position.copyFrom(joint.RightHand.position);
+        agent.operator = { joint, sync, asset, local: !!localFile };
+        previous?.asset.dispose();
+        return true;
       } catch (error) {
         asset.dispose();
         throw error;
@@ -897,21 +922,46 @@
     // =========================================================================
     // 5. PHASE 2 GLB RIG ADAPTER (Load & Audit Any Licensed GLB)
     // =========================================================================
-    let loadedGlbRoot = null;
-    document.getElementById("glbInput").addEventListener("change", async (e) => {
+    // Keep the file local. Only the documented bind layout can drive a live
+    // operator. Other self-contained GLBs remain independent preview models.
+    const preview = new RigLabCore.RigSessionManager();
+    const defaultAgent = agents.find(a => a.id === "emerald");
+    let selection = 0;
+    document.getElementById("glbInput").addEventListener("change", async e => {
       const file = e.target.files[0];
       if (!file) return;
-      if (loadedGlbRoot) loadedGlbRoot.dispose();
+      e.target.value = "";
+      const target = following || defaultAgent;
+      const request = ++selection;
+      preview.generation++;
       try {
-        const res = await BABYLON.SceneLoader.ImportMeshAsync("", "", file, scene);
-        loadedGlbRoot = res.meshes[0];
-        loadedGlbRoot.position = new BABYLON.Vector3(0, 0, 0);
-        const boneCount = res.skeletons[0] ? res.skeletons[0].bones.length : 0;
-        const clips = res.animationGroups.map(g => g.name);
-        if (res.animationGroups.length > 0) res.animationGroups[0].start(true);
-        logMsg("RigAdapter", `Loaded ${file.name} | Bones: ${boneCount} | Clips: [${clips.join(", ") || "none"}]`);
+        const bytes = await file.arrayBuffer();
+        if (request !== selection) return;
+        const check = RigLabCore.validateGlbBuffer(bytes);
+        if (!check.ok) throw Error(check.error);
+        const safeFile = new File([bytes], "character.glb", {type:"model/gltf-binary"});
+        if (OperatorRig.matchesProfile(check.json)) {
+          if (await equip(target,safeFile)) {
+            if (preview.activeContainer) {
+              preview.disposeContainer(preview.activeContainer);
+              preview.activeContainer = null;
+            }
+            logMsg(target.name,"Local character active. Reload to reset.");
+            if (request === selection && following !== target) rows[agents.indexOf(target)].click();
+          }
+          return;
+        }
+        if (check.json.cameras?.length || check.json.extensions?.KHR_lights_punctual) {
+          throw Error("Use Rig Lab for files with their own lights or cameras.");
+        }
+        const model = await preview.replaceAsset(() =>
+          BABYLON.SceneLoader.LoadAssetContainerAsync("",safeFile,scene,null,".glb"), candidate => {
+            candidate.meshes.forEach(m => { m.isPickable = false; });
+            candidate.animationGroups[0]?.start(true);
+          });
+        if (model) logMsg("Rig Lab","Preview only · " + model.animationGroups.length + " clips. No matching desk rig.");
       } catch (err) {
-        logMsg("RigAdapter", `GLB load failed: ${err.message}`);
+        logMsg("Rig Lab", "Could not load model. " + err.message);
       }
     });
 
@@ -958,6 +1008,7 @@
         frameView(target, Math.PI/2 - a.root.rotation.y + .82, 1.28,
           followRadius());
         following = a;
+        document.getElementById("loadLabel").textContent = "Load GLB · " + a.name;
       };
       agentListEl.appendChild(row);
       return row;

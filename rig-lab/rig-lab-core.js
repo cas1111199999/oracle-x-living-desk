@@ -665,7 +665,31 @@
     return packGlb(gltf, bin);
   }
 
+  // Some clips animate only the upper body. Restore all keyed properties
+  // before starting a different clip, including joints absent from that clip.
+  function capturePose(groups) {
+    const saved = [];
+    const seen = new Map();
+    for (const group of groups) {
+      for (const {target,animation} of group.targetedAnimations || []) {
+        const key = animation.targetProperty;
+        if (!["position","rotation","rotationQuaternion","scaling","influence"].includes(key)) continue;
+        if (!seen.has(target)) seen.set(target,new Set());
+        if (seen.get(target).has(key)) continue;
+        seen.get(target).add(key);
+        const value = target[key];
+        if (typeof value === "number") saved.push(() => { target[key] = value; });
+        else if (value?.clone) {
+          const initial = value.clone();
+          saved.push(() => { target[key].copyFrom(initial); });
+        }
+      }
+    }
+    return () => saved.forEach(restore => restore());
+  }
+
   return {
+    capturePose,
     GLB_MAGIC,
     GLB_VERSION,
     CHUNK_TYPE_JSON,

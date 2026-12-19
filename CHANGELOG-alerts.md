@@ -1,5 +1,15 @@
 # Living Desk simulation update
 
+## Local character assignment and motion review
+
+1. Follow an agent and choose **Load GLB**. In Overview the default target is Emerald. The button shows the current target.
+2. A self-contained character exported with the LivingDesk.v1 profile replaces that operator for this page session. The local file stays in your browser. Reload to restore the built-in team. Other self-contained GLB models open as independent previews. Convert FBX files before loading.
+3. Use **Rig Lab** and then **Motion Inspector** to review clips, step frames and check foot contact. Choose **Open GLB** in each viewer to load your own file.
+
+The supported profile uses 15 meter-scale joints, with the hand joints at palm contact and feet above the ground by 151 mm in the rest pose. The exact rest translations and hierarchy are checked in operator-rig.js. This is a specific export format. Arbitrary skeletons still require conversion. No character models are bundled with this update.
+
+Run `node --test tests/*.test.cjs rig-lab/tests/*.test.cjs rig-lab/motion-inspector/tests/*.test.cjs` from the root.
+
 ## Operator rig and follow camera
 
 - Select an agent in the roster to follow it. Select it again or choose Overview to return. Foreground charts fade during follow mode. Select Rig Lab to inspect the built-in operator and its Idle and Walk clips.

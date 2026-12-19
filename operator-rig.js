@@ -171,6 +171,48 @@
     return Core.packGlb({asset:{version:"2.0",generator:"Living Desk"},scene:0,scenes:[{nodes:[hips,mesh]}],
       nodes,skins:[skin],meshes:[{primitives}],materials,animations,accessors,bufferViews:views,buffers:[{byteLength:length}]},bin);
   }
-  if(typeof module==="object") module.exports={build};
-  else root.OperatorRig={build};
+  // Bind coordinates in meters. Names alone do not establish compatibility.
+  function matchesProfile(gltf) {
+    if (gltf?.skins?.[0]?.name !== "LivingDesk.v1") return false;
+    const nodes = gltf.nodes;
+    const skin = gltf.skins[0];
+    const expect = {
+      Hips: [null,0,1.019,0],
+      Spine: ["Hips",0,.32,0],
+      Head: ["Spine",0,.2162,-.0219]
+    };
+    for (const sign of [-1,1]) {
+      const s = sign < 0 ? "Left" : "Right";
+      expect[s+"UpperArm"] = ["Spine",.165*sign,.063,-.046];
+      expect[s+"Forearm"] = [s+"UpperArm",0,-.243,0];
+      expect[s+"Hand"] = [s+"Forearm",0,-.328,0];
+      expect[s+"Thigh"] = ["Hips",.108*sign,0,0];
+      expect[s+"Shin"] = [s+"Thigh",0,-.434,0];
+      expect[s+"Foot"] = [s+"Shin",0,-.434,0];
+    }
+    const matches = (values,goal) => Array.isArray(values) && values.length === goal.length &&
+      goal.every((v,i)=>Number.isFinite(values[i]) && Math.abs(v-values[i])<.0005);
+    if (!Array.isArray(nodes) || nodes.length !== 16 || !Array.isArray(skin.joints) ||
+        skin.joints.length !== 15 || gltf.skins.length !== 1 || gltf.meshes?.length !== 1 ||
+        gltf.cameras?.length || gltf.extensions?.KHR_lights_punctual ||
+        nodes.some(n=>!n || (n.children && !Array.isArray(n.children)))) return false;
+    const mesh = nodes.findIndex(n=>n.skin === 0 && n.mesh === 0);
+    const roots = gltf.scenes?.[gltf.scene ?? 0]?.nodes;
+    if (mesh < 0 || !Array.isArray(roots) || roots.length !== 2 ||
+        !roots.includes(skin.skeleton) || !roots.includes(mesh) || skin.joints.includes(mesh) ||
+        nodes[mesh].matrix || nodes[mesh].translation || nodes[mesh].scale || nodes[mesh].rotation ||
+        !skin.joints.every(i=>Number.isInteger(i) && i >= 0 && i < nodes.length)) return false;
+    const ids = new Map(skin.joints.map(i=>[nodes[i]?.name,i]));
+    return Object.entries(expect).every(([name,[parent,...pos]]) => {
+      const i = ids.get(name), node = nodes[i];
+      if (!node || node.matrix || !matches(node.translation,pos) ||
+          !matches(node.rotation || [0,0,0,1],[0,0,0,1]) ||
+          !matches(node.scale || [1,1,1],[1,1,1])) return false;
+      const parents = nodes.filter(n=>n.children?.includes(i));
+      return parent ? parents.length===1 && parents[0]===nodes[ids.get(parent)]
+                    : !parents.length && skin.skeleton===i;
+    });
+  }
+  if(typeof module==="object") module.exports={build,matchesProfile};
+  else root.OperatorRig={build,matchesProfile};
 })(globalThis);
