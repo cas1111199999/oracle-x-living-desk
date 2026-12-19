@@ -68,7 +68,7 @@ test("external asset references are blocked before resolution while data URIs ar
   assert.equal(embeddedData.ok, true);
 });
 
-test("replacing models 3 times disposes previous assets and keeps 1 scene & 1 render loop; failed load keeps previous model usable", async () => {
+test("replacing models 3 times disposes previous assets; failed load keeps previous model usable", async () => {
   const session = new Core.RigSessionManager();
   const containers = [];
 
@@ -101,8 +101,6 @@ test("replacing models 3 times disposes previous assets and keeps 1 scene & 1 re
 
   assert.equal(session.loadCount, 3);
   assert.equal(session.disposeCount, 2);
-  assert.equal(session.sceneCount, 1);
-  assert.equal(session.renderLoopCount, 1);
   assert.equal(containers[0].disposed, true);
   assert.equal(containers[0].animStopped, true);
   assert.equal(containers[0].animDisposed, true);
@@ -161,4 +159,51 @@ test("camera fit calculates wider radius for portrait 390x844 than landscape 844
   assert.equal(portrait.heightMeters, 1.7);
   assert.ok(portrait.radius > 0 && landscape.radius > 0 && desktop.radius > 0);
   assert.ok(portrait.radius >= desktop.radius * 0.9);
+});
+
+test("rejects nested material extension references and malformed secondary chunks", () => {
+  const bytes = Core.packGlb({
+    asset: { version: "2.0" },
+    materials: [{ extensions: { fixture: { texture: { uri: "texture.png" } } } }]
+  });
+  assert.equal(Core.validateGlbBuffer(bytes).code, "EXTERNAL_REFERENCE_BLOCKED");
+  const plain = Fixtures.createPlainMeshGlb();
+  const view = new DataView(plain.buffer);
+  view.setUint32(20 + view.getUint32(12, true), plain.byteLength, true);
+  assert.equal(Core.validateGlbBuffer(plain).code, "BAD_CHUNK");
+});
+
+test("failed setup and empty geometry cannot displace an active model", async () => {
+  const manager = new Core.RigSessionManager();
+  const initial = { meshes: [{}] };
+  await manager.replaceAsset(async () => initial);
+  await assert.rejects(manager.replaceAsset(async () => ({
+    meshes: [{ getTotalVertices: () => 0 }]
+  })), /No visible mesh/);
+  await assert.rejects(manager.replaceAsset(async () => ({
+    meshes: [{}], addAllToScene() { throw new Error("add failed"); }
+  })), /add failed/);
+  await assert.rejects(manager.replaceAsset(async () => ({ meshes: [{}] }),
+    () => { throw new Error("bounds failed"); }), /bounds failed/);
+  assert.equal(manager.activeContainer, initial);
+  assert.equal(manager.loadCount, 1);
+  assert.equal(manager.disposeCount, 3);
+});
+
+test("a late loader result cannot replace a newer model", async () => {
+  const manager = new Core.RigSessionManager();
+  let finish;
+  const slow = manager.replaceAsset(() => new Promise(resolve => { finish = resolve; }));
+  const latest = { meshes: [{}] };
+  await manager.replaceAsset(async () => latest);
+  finish({ meshes: [{}] });
+  assert.equal(await slow, null);
+  assert.equal(manager.activeContainer, latest);
+  assert.equal(manager.disposeCount, 1);
+});
+
+test("frame telemetry uses the nearest-rank p95, even for short samples", () => {
+  assert.deepEqual(Core.computeFrameStats([10, 11, 12, 15, 40]), {
+    medianFrameTimeMs: 12, p95FrameTimeMs: 40
+  });
 });

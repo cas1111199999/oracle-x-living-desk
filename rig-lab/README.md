@@ -22,7 +22,7 @@ npx serve .
 - **`boneNames`**: Unique bone names collected across all `skeletons` in the loaded `AssetContainer`.
 - **`clips`**: Each `AnimationGroup`'s name and `durationSeconds = (group.to - group.from) / fps`, where `fps` is read from the first targeted animation (defaulting to `60` for glTF).
 - **`clipMap`**: Exact clip names for `idle` and `walk` (manually selectable in the **Idle / Walk** tab), or `null` when missing/unmapped.
-- **`fps.medianFrameTimeMs` & `fps.p95FrameTimeMs`**: Median and 95th-percentile frame delta times in milliseconds computed from a rolling window of up to 120 rendered frames (`engine.getDeltaTime()`, excluding tab-hidden spikes ≥ 500ms).
+- **`fps.medianFrameTimeMs` & `fps.p95FrameTimeMs`**: Median and nearest-rank 95th-percentile frame delta times in milliseconds computed from a rolling window of up to 120 rendered frames (`engine.getDeltaTime()`, excluding tab-hidden spikes ≥ 500ms).
 - **`warnings`**: Automatically flags missing skeletons, zero clips, unmapped `idle`/`walk` clips, or unusual height scales (`< 0.2m` or `> 5.0m`). Local paths and binary data are never included in the exported JSON.
 
 ## Tests & Verification
@@ -33,15 +33,15 @@ Run the Node.js test suite from the repository root:
 node --test rig-lab/tests/rig-lab.test.cjs
 ```
 
-The automated suite covers:
-1. Original 3-bone rigged GLB validation (`Idle` & `Walk` clips).
-2. Plain unrigged mesh GLB validation and missing-rig/clip warnings.
-3. Malformed GLB rejection (bad magic, truncated file, malformed JSON).
-4. External reference blocking (`https://` image URI and relative `../secret/model.bin` buffer URI) vs. embedded `data:` URI acceptance.
-5. Three consecutive model replacements via `RigSessionManager` (verifying full disposal, single scene/render loop, and rollback preserving the previous model on a failed 4th load).
-6. v1 JSON report schema and path/binary omission.
-7. Camera framing math for `390×844` portrait, `844×390` landscape, and `1366×768` desktop viewports.
+The Node suite covers the generated test rig, static meshes, malformed files, blocked references, embedded data, replacement and rollback, overlapping loads, frame statistics, the report format and camera fitting.
 
-### Verification Gaps
-- Unit tests were authored for Node 20+/24 (`node:test`) and need to be executed in a Node environment.
-- Live headless Chromium (`390×844`, `844×390`, `1366×768`) and physical iPhone Safari touch/WebGL checks remain to be verified after opening the PR.
+### Browser verification
+
+Run the viewer with the pinned Babylon.js 7.30.0 scripts. Check the following on a 390 × 844 touch viewport, an 844 × 390 touch viewport and a 1366 × 768 desktop viewport.
+
+1. Confirm the full model is visible above the controls or beside the inspector. Try Front, Side, Back, Reset and the drawer toggle. Rotate the viewport and check the height remains 1.70 m.
+2. Pause Idle, scrub to halfway (0.80 s), switch to Walk, change speed and turn looping off. Confirm the button returns to Play at the end. Replay the clip.
+3. Clear and restore the idle mapping. Open Rig Stats, then JSON. Download a report and inspect clip names, durations, frame times and warnings.
+4. Replace the model with a plain mesh and then the test rig twice. Check `window.__rigLabDebug()` for a single scene and render loop. Load malformed, empty and externally linked files. Confirm the last working rig still plays.
+
+These checks passed in headless Chromium with emulated phone viewports and desktop dimensions. The test rig uses three articulated blocks for playback checks. It does not model a full human gait. Physical iPhone Safari and performance on user-supplied rigs remain unverified.

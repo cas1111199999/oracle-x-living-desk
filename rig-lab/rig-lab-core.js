@@ -32,9 +32,10 @@
   }
 
   function isExternalUri(uri) {
-    if (typeof uri !== "string") return false;
+    if (uri === undefined) return false;
+    if (typeof uri !== "string") return true;
     const trimmed = uri.trim();
-    if (!trimmed) return false;
+    if (!trimmed || uri !== trimmed) return true;
     // Only embedded data: URIs are allowed in self-contained local GLBs.
     return !/^data:/i.test(trimmed);
   }
@@ -79,29 +80,16 @@
       });
     }
 
-    // Walk extensions for any nested uri properties as defense-in-depth.
-    function scanExtensions(node, path) {
-      if (!node || typeof node !== "object") return;
-      if (Array.isArray(node)) {
-        node.forEach((item, i) => scanExtensions(item, `${path}[${i}]`));
-        return;
-      }
-      for (const key of Object.keys(node)) {
-        const val = node[key];
-        if (key === "uri" && isExternalUri(val)) {
-          blocked.push({
-            kind: "extension",
-            index: path,
-            detail: describeBlockedUri(val)
-          });
-        } else if (val && typeof val === "object") {
-          scanExtensions(val, `${path}.${key}`);
+    // Extensions may live on materials, primitives and other nested objects.
+    const nodes = [json];
+    while (nodes.length) {
+      const node = nodes.pop();
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "uri" && isExternalUri(value) && blocked.length === 0) {
+          blocked.push({ kind: "asset", detail: describeBlockedUri(value) });
         }
+        if (value && typeof value === "object") nodes.push(value);
       }
-    }
-
-    if (json.extensions && typeof json.extensions === "object") {
-      scanExtensions(json.extensions, "extensions");
     }
 
     return blocked;
@@ -142,7 +130,7 @@
     }
 
     const declaredLength = view.getUint32(8, true);
-    if (declaredLength < 20 || declaredLength > bytes.byteLength) {
+    if (declaredLength < 20 || declaredLength !== bytes.byteLength) {
       return {
         ok: false,
         code: "TRUNCATED_FILE",
@@ -160,7 +148,7 @@
       };
     }
 
-    if (20 + jsonChunkLength > declaredLength) {
+    if (jsonChunkLength % 4 || 20 + jsonChunkLength > declaredLength) {
       return {
         ok: false,
         code: "TRUNCATED_JSON_CHUNK",
@@ -168,7 +156,14 @@
       };
     }
 
-    const decoder = new TextDecoder("utf-8");
+    for (let offset = 20 + jsonChunkLength; offset < declaredLength;) {
+      const length = offset + 8 <= declaredLength ? view.getUint32(offset, true) : -1;
+      if (length < 0 || length % 4 || offset + 8 + length > declaredLength) {
+        return { ok: false, code: "BAD_CHUNK", error: "Invalid GLB binary chunk length. Re-export the file." };
+      }
+      offset += 8 + length;
+    }
+    const decoder = new TextDecoder("utf-8", { fatal: true });
     const jsonSlice = bytes.subarray(20, 20 + jsonChunkLength);
     let json;
     try {
@@ -181,11 +176,11 @@
       };
     }
 
-    if (!json || typeof json !== "object") {
+    if (!json || typeof json !== "object" || Array.isArray(json) || json.asset?.version !== "2.0") {
       return {
         ok: false,
         code: "MALFORMED_JSON",
-        error: "GLB metadata JSON root must be an object."
+        error: "A glTF 2.0 asset description is required."
       };
     }
 
@@ -224,7 +219,7 @@
       sorted.length % 2 === 1
         ? sorted[mid]
         : (sorted[mid - 1] + sorted[mid]) / 2;
-    const p95Index = Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * 0.95));
+    const p95Index = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
     const p95 = sorted[p95Index];
 
     return {
@@ -252,12 +247,12 @@
     };
 
     const halfHeight = sizeY / 2;
-    const halfWidth = Math.max(sizeX, sizeZ) / 2;
+    const halfWidth = Math.hypot(sizeX, sizeZ) / 2;
     const halfV = Math.tan(safeFov / 2);
     const halfH = halfV * safeAspect;
 
     const distForHeight = halfHeight / halfV;
-    const distForWidth = halfWidth / Math.max(0.15, halfH);
+    const distForWidth = halfWidth / halfH;
     const radius = Math.max(distForHeight, distForWidth) * 1.45 + Math.max(sizeX, sizeZ) * 0.35;
 
     return {
@@ -351,8 +346,7 @@
   class RigSessionManager {
     constructor() {
       this.activeContainer = null;
-      this.sceneCount = 1;
-      this.renderLoopCount = 1;
+      this.generation = 0;
       this.loadCount = 0;
       this.disposeCount = 0;
     }
@@ -378,31 +372,29 @@
       this.disposeCount += 1;
     }
 
-    async replaceAsset(loadFn) {
-      let nextContainer;
+    async replaceAsset(loadFn, prepare = () => {}) {
+      const ticket = ++this.generation;
+      const candidate = await loadFn();
+      if (ticket !== this.generation) {
+        this.disposeContainer(candidate);
+        return null;
+      }
       try {
-        nextContainer = await loadFn();
-      } catch (err) {
-        // Leave existing activeContainer untouched on failure.
-        throw err;
+        if (!candidate?.meshes?.some(m => m && m.isVisible !== false &&
+          (typeof m.getTotalVertices !== "function" || m.getTotalVertices() > 0))) {
+          throw new Error("No visible mesh geometry found");
+        }
+        candidate.addAllToScene?.();
+        prepare(candidate);
+      } catch (error) {
+        this.disposeContainer(candidate);
+        throw error;
       }
-
-      if (!nextContainer || !Array.isArray(nextContainer.meshes) || nextContainer.meshes.length === 0) {
-        if (nextContainer) this.disposeContainer(nextContainer);
-        throw new Error("GLB loaded with zero meshes. Previous model kept active.");
-      }
-
       const previous = this.activeContainer;
-      if (previous) {
-        this.disposeContainer(previous);
-      }
-
-      this.activeContainer = nextContainer;
-      if (typeof nextContainer.addAllToScene === "function") {
-        nextContainer.addAllToScene();
-      }
+      this.activeContainer = candidate;
       this.loadCount += 1;
-      return nextContainer;
+      if (previous) this.disposeContainer(previous);
+      return candidate;
     }
   }
 

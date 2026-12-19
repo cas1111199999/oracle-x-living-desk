@@ -19,15 +19,21 @@
     }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); }
-    #renderCanvas { width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
+    /* Reserve real space for controls so a fit uses the unobscured viewport. */
+    body {
+      display: grid;
+      grid-template-columns: minmax(0,1fr);
+      grid-template-rows: auto auto minmax(0,1fr) auto auto;
+      grid-template-areas: "hud" "notice" "view" "camera" "drawer";
+      gap: 6px;
+      padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+        max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    }
+    #renderCanvas { grid-area: view; min-width: 0; min-height: 0; border-radius: 10px; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
 
     /* Top HUD */
     .hud-top {
-      position: fixed;
-      top: max(10px, env(safe-area-inset-top));
-      left: max(10px, env(safe-area-inset-left));
-      right: max(10px, env(safe-area-inset-right));
-      z-index: 20;
+      grid-area: hud;
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
@@ -74,13 +80,9 @@
 
     /* Camera Presets */
     .cam-bar {
-      position: fixed;
-      right: max(10px, env(safe-area-inset-right));
-      top: 50%;
-      transform: translateY(-50%);
-      z-index: 15;
+      grid-area: camera;
       display: flex;
-      flex-direction: column;
+      justify-content: center;
       gap: 6px;
     }
     .cam-btn {
@@ -94,13 +96,13 @@
 
     /* Error / Info Toast */
     .banner {
-      position: fixed;
-      top: calc(max(10px, env(safe-area-inset-top)) + 52px);
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 30;
-      max-width: min(560px, calc(100vw - 24px));
-      padding: 10px 14px;
+      grid-area: notice;
+      justify-self: center;
+      width: min(100%, 560px);
+      overflow-wrap: anywhere;
+      max-height: 15vh;
+      overflow: auto;
+      padding: 5px 10px;
       border-radius: 10px;
       font-size: 12px;
       line-height: 1.4;
@@ -117,11 +119,10 @@
 
     /* Bottom Inspector Drawer */
     .drawer {
-      position: fixed;
-      left: max(10px, env(safe-area-inset-left));
-      right: max(10px, env(safe-area-inset-right));
-      bottom: max(10px, env(safe-area-inset-bottom));
-      z-index: 20;
+      grid-area: drawer;
+      width: 100%;
+      min-width: 0;
+      min-height: 0;
       background: var(--panel);
       border: 1px solid var(--border);
       backdrop-filter: blur(10px);
@@ -167,7 +168,7 @@
 
     /* Form & Controls */
     .control-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; align-items: center; }
-    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
     .field label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
     select, input[type="range"] {
       width: 100%;
@@ -205,6 +206,7 @@
 
     .clip-list { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
     .clip-item {
+      overflow-wrap: anywhere;
       display: flex; justify-content: space-between; align-items: center;
       font-size: 12px; padding: 5px 8px; border-radius: 6px;
       background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(255, 255, 255, 0.06);
@@ -241,16 +243,46 @@
     }
 
     @media (pointer: coarse), (max-width: 720px) {
-      .hud-top { gap: 5px; }
-      .btn { min-height: 40px; padding: 7px 10px; font-size: 12px; }
-      .cam-bar { top: auto; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 235px); transform: none; flex-direction: row; right: 10px; }
-      .drawer.collapsed ~ .cam-bar { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 58px); }
+      .btn { min-height: 40px; padding: 7px 10px; }
       .drawer-body { max-height: 26vh; }
+      .tab-btn { padding: 5px 7px; }
     }
-    @media (max-height: 520px) {
+    @media (max-width: 600px) {
+      .hud-top .row { width: 100%; justify-content: space-between; }
+      .hud-top .btn { flex: 1; padding: 5px; }
+      .pill { padding: 5px; font-size: 10px; }
+      .tab-btn { font-size: 11px; }
+      .control-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+      .control-grid .row { grid-column: 1 / -1; }
+    }
+    @media (min-width: 960px), (orientation: landscape) and (max-height: 560px) {
+      body {
+        grid-template-columns: minmax(0,1fr) clamp(320px, 41vw, 420px);
+        grid-template-rows: auto auto minmax(0,1fr) auto;
+        grid-template-areas: "hud hud" "view notice" "view drawer" "camera drawer";
+      }
+      .drawer { align-self: start; max-height: 100%; }
+      .drawer-body { max-height: none; min-height: 0; }
+      .control-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+      .control-grid .row { grid-column: 1 / -1; }
+      .tab-btn { font-size: 11px; padding: 5px; }
+      .hud-top .row { width: auto; }
+      body:has(.drawer.collapsed) {
+        grid-template-columns: minmax(0,1fr);
+        grid-template-areas: "hud" "view" "camera" "drawer";
+        grid-template-rows: auto minmax(0,1fr) auto auto;
+      }
+      body:has(.drawer.collapsed) .banner { grid-area: view; align-self: start; }
+    }
+    @media (max-height: 560px) {
       .btn { min-height: 34px; padding: 5px 8px; font-size: 11px; }
-      .drawer-body { max-height: 34vh; }
-      .cam-bar { top: 50%; bottom: auto; transform: translateY(-50%); flex-direction: column; }
+      .drawer-body { padding: 6px; }
+      .banner { font-size: 11px; }
+    }
+    @media (max-height: 560px) and (max-width: 720px) {
+      #perfPill { display: none; }
+      .cam-bar { gap: 3px; }
+      .cam-btn { min-width: 0; padding: 4px; }
     }
   </style>
 </head>
@@ -377,7 +409,7 @@
 
     const Core = window.RigLabCore;
     const canvas = document.getElementById("renderCanvas");
-    if (!window.BABYLON || !BABYLON.Engine.isSupported() || !Core) {
+    if (!window.BABYLON || !BABYLON.Engine.isSupported() || !BABYLON.GLTFFileLoader || !Core) {
       document.getElementById("fallback2d").style.display = "flex";
       return;
     }
@@ -413,7 +445,9 @@
     camera.lowerRadiusLimit = 0.5;
     camera.upperRadiusLimit = 25;
     camera.wheelPrecision = 40;
-    camera.pinchPrecision = 55;
+    // Track gradual pinches even when each individual touch moves only a few pixels.
+    camera.inputs.attached.pointers.multiTouchPanAndZoom = true;
+    camera.inputs.attached.pointers.useNaturalPinchZoom = true;
 
     // Simple 3-point lighting
     const hemi = new BABYLON.HemisphericLight("fill", new BABYLON.Vector3(0, 1, 0), scene);
@@ -505,7 +539,10 @@
       reportPreview: document.getElementById("reportPreview")
     };
 
+    let bannerTimer;
     function showBanner(message, type) {
+      clearTimeout(bannerTimer);
+      if (type === "info") bannerTimer = setTimeout(() => el.statusBanner.classList.remove("show"), 3200);
       el.statusText.textContent = message;
       el.statusBanner.className = `banner show ${type || "info"}`;
     }
@@ -535,6 +572,8 @@
     // =========================================================================
     function applyCameraPreset(alpha, beta) {
       const fit = state.lastFit;
+      camera.inertialAlphaOffset = camera.inertialBetaOffset = camera.inertialRadiusOffset = 0;
+      camera.inertialPanningX = camera.inertialPanningY = 0;
       camera.setTarget(new BABYLON.Vector3(fit.center.x, fit.center.y, fit.center.z));
       camera.alpha = alpha;
       camera.beta = beta;
@@ -563,16 +602,13 @@
         found = true;
       });
 
-      if (!found) {
-        return {
-          min: new BABYLON.Vector3(-0.5, 0, -0.5),
-          max: new BABYLON.Vector3(0.5, 1.7, 0.5)
-        };
+      if (!found || ![min.x,min.y,min.z,max.x,max.y,max.z].every(Number.isFinite)) {
+        throw new Error("The file contains no measurable geometry");
       }
       return { min, max };
     }
 
-    function fitModelToView(container) {
+    function prepareModel(container) {
       let bounds = computeVisibleBounds(container.meshes);
       // Place lowest visible point on ground reference y = 0
       const rootNode = container.meshes[0];
@@ -581,11 +617,21 @@
         bounds = computeVisibleBounds(container.meshes);
       }
 
-      const aspect = Math.max(0.25, canvas.clientWidth / Math.max(1, canvas.clientHeight));
+      return bounds;
+    }
+
+    function fitModelToView(bounds, reset = true) {
+      const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
       const fit = Core.computeCameraFit(bounds.min, bounds.max, camera.fov, aspect);
+      const zoom = camera.radius / state.lastFit.radius;
       state.lastFit = fit;
       state.heightMeters = fit.heightMeters;
-      applyCameraPreset(Math.PI / 2, 1.38);
+      if (reset) applyCameraPreset(Math.PI / 2, 1.38);
+      else {
+        camera.lowerRadiusLimit = fit.lowerRadiusLimit;
+        camera.upperRadiusLimit = fit.upperRadiusLimit;
+        camera.radius = fit.radius * zoom;
+      }
     }
 
     // =========================================================================
@@ -611,6 +657,8 @@
     function selectClip(index, autoPlay) {
       stopAllGroups();
       state.activeIndex = index;
+      state.scrubbing = false;
+      el.btnPlayPause.textContent = "Play";
       const group = state.groups[index];
       if (!group) {
         el.btnPlayPause.disabled = true;
@@ -644,6 +692,13 @@
       if (!group) return;
       const duration = getGroupDuration(group);
       const span = Math.max(0.0001, group.to - group.from);
+      if (state.playing && !group.isStarted) {
+        state.playing = false;
+        el.btnPlayPause.textContent = "Play";
+        el.scrubSlider.value = "1000";
+        el.timeReadout.textContent = `${duration.toFixed(2)}s / ${duration.toFixed(2)}s`;
+        return;
+      }
       const anim = group.animatables && group.animatables[0];
       const currentFrame = anim ? anim.masterFrame : group.from;
       const frac = BABYLON.Scalar.Clamp((currentFrame - group.from) / span, 0, 1);
@@ -686,7 +741,9 @@
     };
 
     el.scrubSlider.addEventListener("pointerdown", () => { state.scrubbing = true; });
-    el.scrubSlider.addEventListener("pointerup", () => { state.scrubbing = false; });
+    for (const event of ["pointerup", "pointercancel", "lostpointercapture", "blur"]) {
+      el.scrubSlider.addEventListener(event, () => { state.scrubbing = false; });
+    }
     el.scrubSlider.addEventListener("input", () => {
       const group = state.groups[state.activeIndex];
       if (!group) return;
@@ -773,24 +830,32 @@
       el.statMorphs.textContent = String(state.morphCount);
       el.statClips.textContent = String(state.clips.length);
 
-      // Populate clip selects
-      if (state.clips.length === 0) {
-        el.clipSelect.innerHTML = `<option value="">No animation clips</option>`;
-        el.clipList.innerHTML = `<div class="clip-item"><span>No clips in this GLB</span><span class="badge badge-warn">Missing</span></div>`;
-      } else {
-        el.clipSelect.innerHTML = state.clips
-          .map((c, idx) => `<option value="${idx}">${c.name} (${c.durationSeconds.toFixed(2)}s)</option>`)
-          .join("");
-        el.clipList.innerHTML = state.clips
-          .map((c) => `<div class="clip-item"><span>${c.name}</span><span class="time-label">${c.durationSeconds.toFixed(2)}s</span></div>`)
-          .join("");
+      // Clip names originate in local files. Keep them as text in every control.
+      el.clipSelect.replaceChildren();
+      el.clipList.replaceChildren();
+      for (const menu of [el.idleMapSelect, el.walkMapSelect]) {
+        menu.replaceChildren(new Option("(None / Missing)", ""));
       }
-
-      const mapOptions =
-        `<option value="">(None / Missing)</option>` +
-        state.clips.map((c) => `<option value="${c.name}">${c.name}</option>`).join("");
-      el.idleMapSelect.innerHTML = mapOptions;
-      el.walkMapSelect.innerHTML = mapOptions;
+      if (!state.clips.length) {
+        el.clipSelect.add(new Option("No animation clips", ""));
+        el.clipList.textContent = "No clips in this GLB";
+      }
+      state.clips.forEach((clip, index) => {
+        const duration = clip.durationSeconds.toFixed(2) + "s";
+        el.clipSelect.add(new Option(clip.name + " (" + duration + ")", String(index)));
+        const row = document.createElement("div");
+        row.className = "clip-item";
+        const label = document.createElement("span");
+        label.textContent = clip.name;
+        const time = document.createElement("span");
+        time.className = "time-label";
+        time.textContent = duration;
+        row.append(label, time);
+        el.clipList.append(row);
+        for (const menu of [el.idleMapSelect, el.walkMapSelect]) {
+          menu.add(new Option(clip.name, clip.name));
+        }
+      });
       el.idleMapSelect.value = state.clipMap.idle || "";
       el.walkMapSelect.value = state.clipMap.walk || "";
 
@@ -807,10 +872,15 @@
 
       try {
         const safeFile = new File([arrayBuffer], "local-model.glb", { type: "model/gltf-binary" });
-        const container = await session.replaceAsset(() =>
-          BABYLON.SceneLoader.LoadAssetContainerAsync("", safeFile, scene, null, ".glb")
+        let bounds;
+        const container = await session.replaceAsset(
+          () => BABYLON.SceneLoader.LoadAssetContainerAsync("", safeFile, scene, null, ".glb"),
+          candidate => { bounds = prepareModel(candidate); }
         );
-        fitModelToView(container);
+        if (!container) return false;
+        state.bounds = bounds;
+        frameTimes.length = 0;
+        fitModelToView(bounds);
         populateInspector(container);
         showBanner(
           `Loaded ${label} · ${state.meshCount} mesh(es), ${state.boneNames.length} bone(s), ${state.clips.length} clip(s).`,
@@ -896,17 +966,15 @@
       }
     });
 
-    window.addEventListener("resize", () => {
+    new ResizeObserver(() => {
       engine.resize();
-      if (session.activeContainer) {
-        fitModelToView(session.activeContainer);
-      }
-    });
+      if (state.bounds) fitModelToView(state.bounds, false);
+    }).observe(canvas);
 
     // Expose read-only diagnostic hook for browser verification
     window.__rigLabDebug = () => ({
       sceneCount: engine.scenes.length,
-      renderLoopCount: session.renderLoopCount,
+      renderLoopCount: engine._activeRenderLoops?.length ?? null,
       loadCount: session.loadCount,
       disposeCount: session.disposeCount,
       report: getCurrentReport()
