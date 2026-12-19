@@ -13,7 +13,7 @@ const Agent = runInNewContext(source + "\nAutonomousAgent", {
 });
 
 function fixture() {
-  const station = id => ({ id, requestedBy: null, reservedBy: null });
+  const station = id => ({ id, requestedBy: null, reservedBy: null, resetSignal() {} });
   const risk = station("risk");
   const market = station("market");
   const agent = id => Object.assign(Object.create(Agent.prototype), {

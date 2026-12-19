@@ -31,6 +31,8 @@
       background: var(--panel); border: 1px solid var(--border); backdrop-filter: blur(8px);
       padding: 6px 10px; border-radius: 8px; font-size: 12px; display: flex; align-items: center; gap: 6px;
     }
+    .badge-group { align-items: center; }
+    #overview { min-height: 32px; margin-left: auto; }
     .sim-badge { border-color: rgba(245, 158, 11, 0.6); color: #fbbf24; font-weight: 700; letter-spacing: 0.5px; }
     .btn {
       background: rgba(15, 23, 42, 0.9); color: var(--text); border: 1px solid var(--border);
@@ -88,6 +90,7 @@
   <div class="hud-top">
     <div class="badge-group">
       <div class="pill sim-badge">SIMULATION ONLY • READ-ONLY</div>
+      <button class="btn" id="overview">Overview</button>
       <div class="pill" id="perfPill">FPS: -- | p95: --ms | Draws: --</div>
     </div>
     <div class="controls-group">
@@ -187,10 +190,21 @@
     camera.attachControl(canvas, true);
     camera.lowerBetaLimit = 0.45;
     camera.upperBetaLimit = 1.48;
-    camera.lowerRadiusLimit = 4.0;
+    camera.lowerRadiusLimit = 2.8;
     camera.upperRadiusLimit = Math.max(16, fittedRadius);
     camera.wheelPrecision = 30;
     camera.pinchPrecision = 40;
+
+    function frameView(target, angle, tilt, radius) {
+      camera.inertialAlphaOffset = camera.inertialBetaOffset = camera.inertialRadiusOffset = 0;
+      camera.inertialPanningX = camera.inertialPanningY = 0;
+      camera.setTarget(target);
+      camera.alpha = angle;
+      camera.beta = tilt;
+      camera.radius = radius;
+    }
+    document.getElementById("overview").onclick = () =>
+      frameView(new BABYLON.Vector3(0, 0.6, 0), Math.PI / 4, 0.88, fittedRadius);
 
     // Key / Fill / Rim Lighting
     const hemi = new BABYLON.HemisphericLight("fill", new BABYLON.Vector3(0, 1, 0), scene);
@@ -217,7 +231,8 @@
     const ring = BABYLON.MeshBuilder.CreateTorus("ring", { diameter: 7.4, thickness: 0.04, tessellation: 64 }, scene);
     ring.position.y = 0.02;
     const ringMat = new BABYLON.StandardMaterial("ringMat", scene);
-    ringMat.emissiveColor = new BABYLON.Color3(0.15, 0.55, 0.85);
+    ringMat.disableLighting = true;
+    ringMat.emissiveColor = new BABYLON.Color3(0.10, 0.37, 0.54);
     ring.material = ringMat;
 
     // =========================================================================
@@ -263,16 +278,45 @@
         const forward = new BABYLON.Vector3(Math.sin(rotY), 0, Math.cos(rotY));
         this.standPos = pos.add(forward.scale(1.15));
         this.exitPos = this.standPos.add(new BABYLON.Vector3(forward.z, 0, -forward.x).scale(1.15));
-        this.touchTarget = pos.add(new BABYLON.Vector3(0, 1.25, 0)).add(forward.scale(0.1));
+        // The chart faces the viewer. Its physical controls stay fixed in the room.
+        const right = new BABYLON.Vector3(-forward.z, 0, forward.x);
+        const port = (x, y, z) => pos.add(right.scale(x)).add(forward.scale(z)).addInPlaceFromFloats(0, y, 0);
+        this.source = port(0.34, 1.29, 0.72);
+        this.dock = port(-0.04, 1.26, 0.79);
+        const accent = new BABYLON.StandardMaterial("ports_" + id, scene);
+        accent.emissiveColor = BABYLON.Color3.FromHexString(colorHex);
+        accent.disableLighting = true;
+        for (const [name, point] of [["source", this.source], ["dock", this.dock]]) {
+          const ring = BABYLON.MeshBuilder.CreateTorus(name + "_" + id,
+            { diameter: 0.19, thickness: 0.014, tessellation: 24 }, scene);
+          ring.material = accent;
+          ring.position.copyFrom(point);
+          ring.position.y -= 0.075;
+          ring.isPickable = false;
+        }
+        this.signal = BABYLON.MeshBuilder.CreatePolyhedron("signal_" + id, { type: 1, size: 0.084 }, scene);
+        this.signal.material = accent.clone("core_" + id);
+        this.signal.material.emissiveColor = BABYLON.Color3.Lerp(accent.emissiveColor, BABYLON.Color3.White(), 0.69);
+        this.signal.isPickable = false;
+        this.resetSignal();
 
         // User Picking
         screen.actionManager = new BABYLON.ActionManager(scene);
         screen.actionManager.registerAction(new BABYLON.ExecuteCodeAction(BABYLON.ActionManager.OnPickTrigger, () => {
           logMsg("User", `Focused station: ${this.label}`);
-          camera.setTarget(this.root.position.add(new BABYLON.Vector3(0, 1.1, 0)));
+          const center = port(0.08, 1.10, 0.55);
+          const eye = right.add(forward.scale(0.75));
+          frameView(center, Math.atan2(eye.z, eye.x), 1.05, Math.max(3.4, 2.95 * canvas.clientHeight / canvas.clientWidth));
         }));
 
         this.redraw();
+      }
+
+      resetSignal() {
+        this.signal.parent = null;
+        this.signal.position.copyFrom(this.source);
+        this.signal.scaling.setAll(1);
+        this.transfer = "ready";
       }
 
       pushSample(v) {
@@ -320,22 +364,50 @@
     // =========================================================================
     // 4. ANALYTICAL 2-BONE IK & ARTICULATED AGENT RIG (Section 8)
     // =========================================================================
-    function solveTwoBoneReach(shoulderNode, upperArm, forearm, targetWorld, upperLen, lowerLen, blend) {
-      if (blend <= 0.01) return;
-      const shoulderPos = shoulderNode.getAbsolutePosition();
-      const toTarget = targetWorld.subtract(shoulderPos);
-      const dist = Math.min(toTarget.length(), upperLen + lowerLen - 0.02);
-      const dir = toTarget.normalize();
+    const UPPER = 0.30, LOWER = 0.28;
+    function smooth(t) {
+      t = Math.max(0, Math.min(1, t));
+      return t * t * (3 - 2 * t);
+    }
 
-      // Law of cosines for elbow bend
-      const cosA = BABYLON.Scalar.Clamp((upperLen * upperLen + dist * dist - lowerLen * lowerLen) / (2 * upperLen * dist), -1, 1);
-      const cosB = BABYLON.Scalar.Clamp((upperLen * upperLen + lowerLen * lowerLen - dist * dist) / (2 * upperLen * lowerLen), -1, 1);
-      const pitch = Math.asin(BABYLON.Scalar.Clamp(dir.y, -1, 1));
-      const shoulderPitch = -(Math.PI / 2 - pitch) + Math.acos(cosA) * 0.5;
-      const elbowBend = -(Math.PI - Math.acos(cosB));
+    // Solve in the agent's local frame. Both joint angles start at vertical down.
+    function armAngles(x, y, z) {
+      const length = Math.max(Math.abs(UPPER - LOWER) + 1e-5, Math.min(UPPER + LOWER, Math.hypot(x, y, z)));
+      const angle = (a, b, c) => Math.acos(Math.max(-1, Math.min(1, (a*a + b*b - c*c) / (2*a*b))));
+      return {
+        yaw: Math.atan2(x, z),
+        pitch: angle(UPPER, length, LOWER) - Math.atan2(Math.hypot(x, z), -y),
+        bend: angle(UPPER, LOWER, length) - Math.PI
+      };
+    }
 
-      upperArm.rotation.x = BABYLON.Scalar.Lerp(upperArm.rotation.x, shoulderPitch, blend);
-      forearm.rotation.x = BABYLON.Scalar.Lerp(forearm.rotation.x, elbowBend, blend);
+    function transferSignal(agent, station, elapsed) {
+      if (station.reservedBy !== agent.id) return;
+      const progress = smooth((elapsed - 0.78) / 0.94);
+      const target = BABYLON.Vector3.Lerp(station.source, station.dock, progress);
+      target.y += 0.14 * Math.sin(Math.PI * progress);
+      const local = BABYLON.Vector3.TransformCoordinates(target,
+        agent.torso.computeWorldMatrix(true).clone().invert()).subtractInPlace(agent.shoulderR.position);
+      const pose = armAngles(local.x, local.y, local.z);
+      const weight = smooth(elapsed / 0.62) * smooth((2.6 - elapsed) / 0.62);
+      agent.shoulderR.rotation.y = pose.yaw * weight;
+      agent.upperArmR.rotation.x = pose.pitch * weight;
+      agent.forearmR.rotation.x = -0.15 + (pose.bend + 0.15) * weight;
+      agent.hand.computeWorldMatrix(true);
+      const touches = point => BABYLON.Vector3.DistanceSquared(agent.hand.getAbsolutePosition(), point) < 0.0004;
+      if (station.transfer === "ready" && elapsed >= 0.62 && elapsed < 0.78 && touches(station.source)) {
+        station.signal.parent = agent.hand;
+        station.signal.position.setAll(0);
+        station.transfer = "carrying";
+      }
+      if (station.transfer === "carrying" && elapsed >= 1.72 && touches(station.dock)) {
+        station.signal.parent = null;
+        station.signal.position.copyFrom(station.dock);
+        station.transfer = "docked";
+        station.pushSample(station.value + (Math.random() - 0.48) * 14);
+        logMsg(agent.name, station.label + " updated · SIM " + station.value.toFixed(1));
+      }
+      if (station.transfer === "docked") station.signal.scaling.setAll(1 - smooth((elapsed - 2.05) / 0.45));
     }
 
     class AutonomousAgent {
@@ -352,7 +424,6 @@
         this.targetStation = null;
         this.stateTimer = 1.5 + Math.random() * 2;
         this.walkCycle = 0;
-        this.ikWeight = 0;
         this.blinkTimer = 2 + Math.random() * 3;
         this.recentStations = [];
         this.pendingStation = null;
@@ -401,17 +472,24 @@
         this.shoulderR.position = new BABYLON.Vector3(0.24, 0.18, 0);
         this.shoulderR.parent = this.torso;
 
-        this.upperArmR = BABYLON.MeshBuilder.CreateCapsule(`uaR_${this.id}`, { radius: 0.05, height: 0.32 }, scene);
-        this.upperArmR.setPivotPoint(new BABYLON.Vector3(0, 0.14, 0));
-        this.upperArmR.position.y = -0.14;
-        this.upperArmR.parent = this.shoulderR;
-        this.upperArmR.material = bodyMat;
-
-        this.forearmR = BABYLON.MeshBuilder.CreateCapsule(`faR_${this.id}`, { radius: 0.045, height: 0.30 }, scene);
-        this.forearmR.setPivotPoint(new BABYLON.Vector3(0, 0.13, 0));
-        this.forearmR.position.y = -0.26;
-        this.forearmR.parent = this.upperArmR;
-        this.forearmR.material = accentMat;
+        const segment = (name, parent, length, material) => {
+          const pivot = new BABYLON.TransformNode(name + "_pivot_" + this.id, scene);
+          pivot.parent = parent;
+          const link = BABYLON.MeshBuilder.CreateCapsule(name + "_" + this.id,
+            { radius: 0.05, height: length + 0.04 }, scene);
+          link.position.y = -length / 2;
+          link.parent = pivot;
+          link.material = material;
+          return pivot;
+        };
+        this.upperArmR = segment("upper", this.shoulderR, UPPER, bodyMat);
+        this.forearmR = segment("forearm", this.upperArmR, LOWER, accentMat);
+        this.forearmR.position.y = -UPPER;
+        this.hand = BABYLON.MeshBuilder.CreateSphere("hand_" + this.id, { diameter: 0.104, segments: 8 }, scene);
+        this.hand.parent = this.forearmR;
+        this.hand.position.y = -LOWER;
+        this.hand.material = bodyMat;
+        this.hand.isPickable = false;
 
         this.armL = BABYLON.MeshBuilder.CreateCapsule(`armL_${this.id}`, { radius: 0.05, height: 0.56 }, scene);
         this.armL.setPivotPoint(new BABYLON.Vector3(0, 0.24, 0));
@@ -435,6 +513,7 @@
 
       releaseStation() {
         if (this.targetStation && this.targetStation.reservedBy === this.id) {
+          this.targetStation.resetSignal();
           this.targetStation.reservedBy = null;
         }
         this.targetStation = null;
@@ -503,7 +582,7 @@
         }
 
         let moving = false;
-        let targetIK = 0;
+        this.shoulderR.rotation.y = 0;
 
         if (this.state === "depart" || (this.state === "navigate" && this.targetStation)) {
           const departing = this.state === "depart";
@@ -516,7 +595,7 @@
             this.exitPos = null;
             this.state = "idle";
             this.stateTimer = 1 + Math.random() * 2.2;
-          } else if (dist < 0.16) {
+          } else if (dist < 0.035) {
             this.state = "orient";
             this.stateTimer = 0.6;
           } else if (this.stateTimer <= 0) {
@@ -555,9 +634,8 @@
             logMsg(this.name, `Inspecting ${this.targetStation.label} terminal.`);
           }
         } else if (this.state === "reach" && this.targetStation) {
-          targetIK = 1;
           if (this.stateTimer <= 0) {
-            this.targetStation.pushSample(this.targetStation.value + (Math.random() - 0.48) * 14);
+            if (this.targetStation.transfer !== "docked") logMsg(this.name, "No contact. Sample unchanged.");
             // Clear the interaction point so the next visitor can approach.
             this.exitPos = this.targetStation.exitPos;
             this.releaseStation();
@@ -586,16 +664,14 @@
           this.pelvis.position.y = 0.92 + Math.sin(this.walkCycle) * 0.012;
         }
 
-        // Layer C: Two-Bone Arm IK
-        this.ikWeight = BABYLON.Scalar.Lerp(this.ikWeight, targetIK, Math.min(1, dt * 6));
-        if (this.ikWeight > 0.02 && this.targetStation) {
-          solveTwoBoneReach(this.shoulderR, this.upperArmR, this.forearmR, this.targetStation.touchTarget, 0.30, 0.28, this.ikWeight);
+        if (this.state === "reach" && this.targetStation) {
+          transferSignal(this, this.targetStation, 2.6 - this.stateTimer);
         }
       }
     }
 
     function lerpAngle(a, b, t) {
-      let diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      const diff = Math.atan2(Math.sin(b - a), Math.cos(b - a));
       return a + diff * t;
     }
 
@@ -693,7 +769,8 @@
         agentListEl.innerHTML = agents.map(a => {
           const station = a.targetStation || a.pendingStation;
           const state = a.pendingStation && a.state === "idle" ? "waiting" : a.state;
-          const status = station ? `${state} → ${station.label}` : state;
+          const action = state === "reach" && station.transfer !== "ready" ? station.transfer : state;
+          const status = station ? `${action} → ${station.label}` : state;
           return `<div class="agent-row"><span><span class="dot" style="background:${a.colorHex}"></span><b>${a.name}</b> (${a.role})</span><span>${status}</span></div>`;
         }).join("");
       }
