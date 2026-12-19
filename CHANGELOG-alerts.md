@@ -1,5 +1,12 @@
 # Living Desk simulation update
 
+## Walking and turns
+
+- Each procedural agent now has two articulated legs. A planted ankle stays at a fixed position in the room while the other foot moves. The swing duration adjusts as the supporting leg extends. The knees flex toward the agent's heading.
+- Agents accelerate, brake near the terminal, turn before walking and look toward the turn. Arm swing follows the stance. The existing wrist solver takes over for the transfer.
+- Run `node --test tests/*.test.cjs` from the repository root. All 11 tests passed. Fixed-step Chromium simulations at 20, 30 and 60 Hz ran 284 alerts each. Across 6,102 completed steps the measured horizontal drift between successive planted samples was zero. These are simulated step rates, not measured phone performance.
+- These changes apply to the built-in rig on flat ground. Imported character retargeting, terrain adaptation and physical iPhone testing remain open.
+
 ## Station controls
 
 Tap a chart to see its station up close. Select Overview to return to the room. Sim Risk Alert sends Emerald to Risk Shield. Sim Momentum sends Ruby to Momentum.
