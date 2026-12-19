@@ -1,553 +1,654 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ORACLE X — Living Desk</title>
-<script src="https://cdn.babylonjs.com/babylon.js"></script>
-<style>
-*{box-sizing:border-box}
-:root{
- --bg:#060910;
- --panel:#101624;
- --line:#233047;
- --cyan:#55e6ff;
- --muted:#8293ac;
-}
-body{
- margin:0;background:var(--bg);color:#eef5ff;
- font-family:system-ui,-apple-system,sans-serif;
-}
-header{
- display:flex;justify-content:space-between;
- align-items:center;padding:16px;
- border-bottom:1px solid var(--line);
-}
-h1{font-size:20px;letter-spacing:4px;margin:0}
-small{color:var(--muted)}
-.status{color:#50efa8;font-size:11px}
-.metrics{
- display:grid;grid-template-columns:repeat(3,1fr);
- gap:8px;padding:10px;
-}
-.metric,.panel{
- background:var(--panel);
- border:1px solid var(--line);
- border-radius:12px;padding:12px;
-}
-.metric strong{display:block;font-size:19px;margin-top:6px}
-#stage{position:relative;height:48vh;min-height:300px}
-#world{width:100%;height:100%;touch-action:none;outline:none}
-.overlay{
- position:absolute;top:12px;left:12px;
- pointer-events:none;font-size:11px;
- color:var(--cyan);letter-spacing:2px;
-}
-.controls{
- display:flex;gap:7px;padding:10px;
- overflow-x:auto;
-}
-button{
- border:1px solid #354761;border-radius:8px;
- background:#151e30;color:white;padding:11px;
- font-size:12px;white-space:nowrap;cursor:pointer;
-}
-button.active{border-color:var(--cyan);color:var(--cyan)}
-.roster{
- display:grid;grid-template-columns:repeat(2,1fr);
- gap:8px;padding:10px;
-}
-.agent{
- background:var(--panel);padding:12px;
- border:1px solid var(--line);
- border-radius:10px;cursor:pointer;
-}
-.agent b{font-size:14px}
-.agent p{font-size:11px;color:var(--muted);margin:6px 0}
-.agent span{font-size:11px}
-.lower{
- display:grid;grid-template-columns:1fr 1fr;
- gap:10px;padding:10px;
-}
-.panel h3{
- font-size:11px;letter-spacing:2px;
- color:var(--muted);margin:0 0 12px;
-}
-#feed{height:175px;overflow:auto;font-size:11px}
-.log{padding:8px 0;border-bottom:1px solid var(--line)}
-#chart{width:100%;height:150px}
-footer{
- text-align:center;color:var(--muted);
- font-size:10px;padding:14px;
-}
-@media(max-width:600px){
- .lower{grid-template-columns:1fr}
-}
-</style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Oracle X — Living Desk (Simulation)</title>
+  <style>
+    :root {
+      --bg: #05080f;
+      --panel: rgba(9, 15, 28, 0.84);
+      --border: rgba(56, 189, 248, 0.28);
+      --cyan: #38bdf8;
+      --red: #f43f5e;
+      --green: #10b981;
+      --violet: #a855f7;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); touch-action: none; }
+    #renderCanvas { width: 100%; height: 100%; display: block; outline: none; }
+
+    /* Top Bar */
+    .hud-top {
+      position: fixed; top: 10px; left: 10px; right: 10px; z-index: 10;
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+      pointer-events: none;
+    }
+    .badge-group, .controls-group { display: flex; flex-wrap: wrap; gap: 6px; pointer-events: auto; }
+    .pill {
+      background: var(--panel); border: 1px solid var(--border); backdrop-filter: blur(8px);
+      padding: 6px 10px; border-radius: 8px; font-size: 12px; display: flex; align-items: center; gap: 6px;
+    }
+    .sim-badge { border-color: rgba(245, 158, 11, 0.6); color: #fbbf24; font-weight: 700; letter-spacing: 0.5px; }
+    .btn {
+      background: rgba(15, 23, 42, 0.9); color: var(--text); border: 1px solid var(--border);
+      padding: 6px 10px; border-radius: 8px; font-size: 12px; cursor: pointer; font-weight: 600;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-red { border-color: rgba(244, 63, 94, 0.5); color: #fda4af; }
+    .btn-green { border-color: rgba(16, 185, 129, 0.5); color: #6ee7b7; }
+    .btn-cyan { border-color: rgba(56, 189, 248, 0.6); color: #7dd3fc; }
+
+    /* Bottom Drawer */
+    .hud-bottom {
+      position: fixed; bottom: 10px; left: 10px; right: 10px; z-index: 10;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px; pointer-events: none;
+    }
+    @media (max-width: 720px) { .hud-bottom { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); backdrop-filter: blur(8px);
+      border-radius: 10px; padding: 8px 10px; pointer-events: auto; max-height: 155px; overflow-y: auto;
+    }
+    .card h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px; color: var(--cyan); margin-bottom: 6px; }
+    .agent-row { display: flex; justify-content: space-between; font-size: 12px; padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+    .agent-row:last-child { border-bottom: none; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+    .log-entry { font-size: 11px; color: var(--muted); padding: 2px 0; line-height: 1.35; }
+    .log-entry b { color: var(--text); }
+    #fallback2d {
+      display: none; position: fixed; inset: 0; background: var(--bg); color: var(--text);
+      padding: 24px; z-index: 99; flex-direction: column; gap: 12px; justify-content: center; align-items: center; text-align: center;
+    }
+    input[type="file"] { display: none; }
+  </style>
 </head>
 <body>
-<header>
- <div>
-  <h1>ORACLE X</h1>
-  <small>LIVING INTELLIGENCE SYSTEM</small>
- </div>
- <div class="status">● SIMULATION ONLINE</div>
-</header>
+  <canvas id="renderCanvas" aria-label="Oracle X Living Desk 3D Command Center"></canvas>
 
-<div class="metrics">
- <div class="metric"><small>PORTFOLIO</small><strong id="balance">$11.00</strong></div>
- <div class="metric"><small>AGENTS</small><strong>04</strong></div>
- <div class="metric"><small>SIGNALS</small><strong id="signals">0</strong></div>
-</div>
+  <div id="fallback2d">
+    <h2>WebGL Unavailable — 2D Dashboard Fallback</h2>
+    <p>Your browser disabled WebGL. Oracle X read-only telemetry remains active in 2D mode.</p>
+  </div>
 
-<div id="stage">
- <canvas id="world"></canvas>
- <div class="overlay">AUTONOMOUS COMMAND CENTER</div>
-</div>
+  <div class="hud-top">
+    <div class="badge-group">
+      <div class="pill sim-badge">SIMULATION ONLY • READ-ONLY</div>
+      <div class="pill" id="perfPill">FPS: -- | p95: --ms | Draws: --</div>
+    </div>
+    <div class="controls-group">
+      <button class="btn btn-red" id="btnMomentum">Sim Momentum</button>
+      <button class="btn btn-green" id="btnRisk">Sim Risk Alert</button>
+      <button class="btn btn-cyan" id="btnQuality">Quality: Auto</button>
+      <label class="btn" for="glbInput">Load GLB</label>
+      <input type="file" id="glbInput" accept=".glb,.gltf" />
+    </div>
+  </div>
 
-<div class="controls">
- <button onclick="focusAgent(-1)">Overview</button>
- <button onclick="triggerEvent('momentum')">Momentum event</button>
- <button onclick="triggerEvent('risk')">Risk event</button>
- <button onclick="triggerEvent('scan')">Market scan</button>
- <button id="pause" onclick="togglePause()">Pause</button>
-</div>
+  <div class="hud-bottom">
+    <div class="card" aria-label="Agent Status">
+      <h3>Autonomous Agents</h3>
+      <div id="agentList"></div>
+    </div>
+    <div class="card" aria-label="Activity Log">
+      <h3>Event &amp; Blackboard Log</h3>
+      <div id="logList"></div>
+    </div>
+  </div>
 
-<div class="roster" id="roster"></div>
+  <script src="https://cdn.babylonjs.com/babylon.js"></script>
+  <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+  <script>
+  (() => {
+    "use strict";
 
-<div class="lower">
- <div class="panel">
-  <h3>MARKET TELEMETRY · SIMULATED</h3>
-  <canvas id="chart"></canvas>
- </div>
- <div class="panel">
-  <h3>AGENT ACTIVITY</h3>
-  <div id="feed"></div>
- </div>
-</div>
+    // =========================================================================
+    // 1. EVENT SCHEMA & READ-ONLY EVENT BUS (Section 11)
+    // =========================================================================
+    const ALLOWED_EVENTS = new Set(["market.signal", "risk.alert", "scenario.update", "system.info"]);
+    const seenEventIds = new Set();
+    const logEl = document.getElementById("logList");
 
-<footer>
- ORACLE X V0.1 · PAPER SIMULATION · NO REAL TRADE EXECUTION
-</footer>
+    function logMsg(source, text) {
+      const div = document.createElement("div");
+      div.className = "log-entry";
+      const time = new Date().toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      div.innerHTML = `[${time}] <b>${escapeHtml(source)}</b>: ${escapeHtml(text)}`;
+      logEl.prepend(div);
+      while (logEl.children.length > 25) logEl.removeChild(logEl.lastChild);
+    }
 
-<script>
-const canvas = document.getElementById("world");
-const engine = new BABYLON.Engine(canvas,true,{
- preserveDrawingBuffer:false,
- stencil:true
-});
-const scene = new BABYLON.Scene(engine);
-scene.clearColor = new BABYLON.Color4(.025,.035,.065,1);
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[m]));
+    }
 
-const V = (x,y,z)=>new BABYLON.Vector3(x,y,z);
-const camera = new BABYLON.ArcRotateCamera(
- "camera",-Math.PI/2,1.05,15,V(0,1,0),scene
-);
-camera.attachControl(canvas,true);
-camera.lowerRadiusLimit=5;
-camera.upperRadiusLimit=24;
-camera.upperBetaLimit=Math.PI/2.05;
-camera.wheelPrecision=40;
+    class EventBus {
+      constructor() { this.listeners = []; }
+      on(fn) { this.listeners.push(fn); }
+      emit(evt) {
+        if (!evt || evt.version !== 1 || !ALLOWED_EVENTS.has(evt.type) || evt.mode !== "simulation") {
+          logMsg("Security", "Rejected invalid or non-simulation event.");
+          return false;
+        }
+        if (seenEventIds.has(evt.id)) return false;
+        seenEventIds.add(evt.id);
+        if (seenEventIds.size > 200) seenEventIds.clear();
+        this.listeners.forEach(fn => fn(evt));
+        return true;
+      }
+    }
+    const eventBus = new EventBus();
 
-const light=new BABYLON.HemisphericLight("ambient",V(0,1,0),scene);
-light.intensity=1.2;
+    // =========================================================================
+    // 2. ENGINE & RIGHT-HANDED SCENE SETUP (Section 13)
+    // =========================================================================
+    const canvas = document.getElementById("renderCanvas");
+    if (!BABYLON.Engine.isSupported()) {
+      document.getElementById("fallback2d").style.display = "flex";
+      return;
+    }
 
-const key=new BABYLON.PointLight("key",V(0,6,-4),scene);
-key.intensity=18;
-key.diffuse=new BABYLON.Color3(.5,.75,1);
+    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    const engine = new BABYLON.Engine(canvas, true, { preserveDrawingBuffer: false, stencil: false, powerPreference: "high-performance" });
+    let qualityMode = isMobile ? "Mobile" : "Desktop";
 
-const glow=new BABYLON.GlowLayer("glow",scene,{
- mainTextureFixedSize:256
-});
-glow.intensity=.45;
+    function applyQuality(mode) {
+      qualityMode = mode;
+      const dpr = window.devicePixelRatio || 1;
+      if (mode === "Low") engine.setHardwareScalingLevel(1.5);
+      else if (mode === "Mobile") engine.setHardwareScalingLevel(1 / Math.min(dpr, 1.5));
+      else engine.setHardwareScalingLevel(1 / Math.min(dpr, 2.0));
+      document.getElementById("btnQuality").textContent = `Quality: ${mode}`;
+    }
+    applyQuality(qualityMode);
 
-function material(name,hex,emission=0){
- const m=new BABYLON.StandardMaterial(name,scene);
- m.diffuseColor=BABYLON.Color3.FromHexString(hex);
- m.emissiveColor=m.diffuseColor.scale(emission);
- m.specularColor=new BABYLON.Color3(.2,.2,.2);
- return m;
-}
+    const scene = new BABYLON.Scene(engine);
+    scene.useRightHandedSystem = true;
+    scene.clearColor = new BABYLON.Color4(0.02, 0.03, 0.06, 1);
 
-const floor=BABYLON.MeshBuilder.CreateGround(
- "floor",{width:24,height:24},scene
-);
-floor.material=material("floorMat","#111827");
+    const camera = new BABYLON.ArcRotateCamera("cam", Math.PI / 2, 1.15, isMobile ? 10.5 : 8.5, new BABYLON.Vector3(0, 1.1, 0), scene);
+    camera.attachControl(canvas, true);
+    camera.lowerBetaLimit = 0.45;
+    camera.upperBetaLimit = 1.48;
+    camera.lowerRadiusLimit = 4.0;
+    camera.upperRadiusLimit = 16.0;
+    camera.wheelPrecision = 30;
+    camera.pinchPrecision = 40;
 
-const gridMat=material("grid","#233c54",.5);
-for(let i=-10;i<=10;i++){
- let a=BABYLON.MeshBuilder.CreateBox("gridX",{
- width:.012,height:.012,depth:20
- },scene);
- a.position=V(i,.01,0);a.material=gridMat;
- let b=BABYLON.MeshBuilder.CreateBox("gridZ",{
- width:20,height:.012,depth:.012
- },scene);
- b.position=V(0,.01,i);b.material=gridMat;
-}
+    // Key / Fill / Rim Lighting
+    const hemi = new BABYLON.HemisphericLight("fill", new BABYLON.Vector3(0, 1, 0), scene);
+    hemi.intensity = 0.55;
+    hemi.groundColor = new BABYLON.Color3(0.04, 0.06, 0.12);
 
-const stations=[
- {name:"MOMENTUM",x:-4,z:2,color:"#ff5577"},
- {name:"RISK CONTROL",x:4,z:2,color:"#45ffad"},
- {name:"PREDICTION",x:4,z:-3,color:"#b477ff"},
- {name:"MARKET INTEL",x:-4,z:-3,color:"#65dfff"}
-];
+    const keyLight = new BABYLON.DirectionalLight("key", new BABYLON.Vector3(-0.6, -1, -0.5), scene);
+    keyLight.intensity = 1.1;
+    keyLight.diffuse = new BABYLON.Color3(0.85, 0.93, 1.0);
 
-stations.forEach((s,i)=>{
- const m=material("station"+i,s.color,.7);
- const base=BABYLON.MeshBuilder.CreateCylinder(
- "base"+i,{diameter:2.3,height:.12},scene
- );
- base.position=V(s.x,.06,s.z);
- base.material=material("baseMat"+i,"#172334");
+    const rimLight = new BABYLON.PointLight("rim", new BABYLON.Vector3(0, 3.5, -4), scene);
+    rimLight.intensity = 1.4;
+    rimLight.diffuse = new BABYLON.Color3(0.22, 0.74, 0.97);
 
- const screen=BABYLON.MeshBuilder.CreatePlane(
- "screen"+i,{width:2.2,height:1.25},scene
- );
- screen.position=V(s.x,1.65,s.z+.5);
+    // Command Deck Floor
+    const floor = BABYLON.MeshBuilder.CreateDisc("floor", { radius: 8, tessellation: 48 }, scene);
+    floor.rotation.x = Math.PI / 2;
+    const floorMat = new BABYLON.StandardMaterial("floorMat", scene);
+    floorMat.diffuseColor = new BABYLON.Color3(0.04, 0.06, 0.11);
+    floorMat.specularColor = new BABYLON.Color3(0.1, 0.25, 0.35);
+    floor.material = floorMat;
 
- const tex=new BABYLON.DynamicTexture(
- "display"+i,{width:512,height:256},scene,true
- );
- const ctx=tex.getContext();
- ctx.fillStyle="#081422";
- ctx.fillRect(0,0,512,256);
- ctx.strokeStyle=s.color;
- ctx.lineWidth=5;
- ctx.strokeRect(5,5,502,246);
- ctx.fillStyle=s.color;
- ctx.font="bold 26px Arial";
- ctx.fillText(s.name,25,42);
- ctx.font="18px Arial";
- ctx.fillText("INTELLIGENCE STATION",25,72);
- ctx.beginPath();
- for(let j=0;j<25;j++){
-  let x=25+j*19;
-  let y=185-Math.sin(j*.5+i)*30-j*1.8;
-  if(j===0)ctx.moveTo(x,y);
-  else ctx.lineTo(x,y);
- }
- ctx.stroke();
- tex.update();
- const sm=new BABYLON.StandardMaterial("screenMat"+i,scene);
- sm.diffuseTexture=tex;
- sm.emissiveTexture=tex;
- sm.backFaceCulling=false;
- screen.material=sm;
+    // Subtle Grid Ring
+    const ring = BABYLON.MeshBuilder.CreateTorus("ring", { diameter: 7.4, thickness: 0.04, tessellation: 64 }, scene);
+    ring.position.y = 0.02;
+    const ringMat = new BABYLON.StandardMaterial("ringMat", scene);
+    ringMat.emissiveColor = new BABYLON.Color3(0.15, 0.55, 0.85);
+    ring.material = ringMat;
 
- const ring=BABYLON.MeshBuilder.CreateTorus(
- "ring"+i,{diameter:2.4,thickness:.035},scene
- );
- ring.position=V(s.x,.09,s.z);
- ring.material=m;
-});
+    // =========================================================================
+    // 3. INTERACTIVE HOLOGRAPHIC STATIONS (Section 10)
+    // =========================================================================
+    class Station {
+      constructor(id, label, colorHex, pos, rotY) {
+        this.id = id;
+        this.label = label;
+        this.colorHex = colorHex;
+        this.reservedBy = null;
+        this.value = 50 + Math.random() * 40;
+        this.history = Array.from({ length: 18 }, () => 30 + Math.random() * 50);
 
-const configs=[
- {name:"DIAMOND",role:"Market Intelligence",color:"#65dfff",station:3},
- {name:"RUBY",role:"Momentum Scout",color:"#ff5577",station:0},
- {name:"EMERALD",role:"Risk Intelligence",color:"#45ffad",station:1},
- {name:"AMETHYST",role:"Predictive Intelligence",color:"#b477ff",station:2}
-];
+        this.root = new BABYLON.TransformNode(`station_${id}`, scene);
+        this.root.position = pos.clone();
+        this.root.rotation.y = rotY;
 
-const agents=[];
-let paused=false,signalCount=0,selected=-1;
-const skin=material("skin","#d5b5a4");
+        // Pedestal
+        const base = BABYLON.MeshBuilder.CreateCylinder(`base_${id}`, { diameter: 0.7, height: 0.9, tessellation: 16 }, scene);
+        base.position.y = 0.45;
+        base.parent = this.root;
+        const baseMat = new BABYLON.StandardMaterial(`baseMat_${id}`, scene);
+        baseMat.diffuseColor = new BABYLON.Color3(0.08, 0.11, 0.18);
+        base.material = baseMat;
 
-function part(name,parent,pos,scale,mat){
- const mesh=BABYLON.MeshBuilder.CreateSphere(
- name,{diameter:1,segments:12},scene
- );
- mesh.parent=parent;
- mesh.position=pos;
- mesh.scaling=scale;
- mesh.material=mat;
- return mesh;
-}
+        // Holographic Screen
+        this.tex = new BABYLON.DynamicTexture(`tex_${id}`, { width: 256, height: 160 }, scene, false);
+        const screen = BABYLON.MeshBuilder.CreatePlane(`screen_${id}`, { width: 1.4, height: 0.88 }, scene);
+        screen.position = new BABYLON.Vector3(0, 1.38, 0);
+        screen.parent = this.root;
+        const sMat = new BABYLON.StandardMaterial(`sMat_${id}`, scene);
+        sMat.emissiveTexture = this.tex;
+        sMat.diffuseColor = BABYLON.Color3.Black();
+        sMat.backFaceCulling = false;
+        sMat.alpha = 0.92;
+        screen.material = sMat;
+        this.screen = screen;
 
-function joint(name,parent,pos){
- const node=new BABYLON.TransformNode(name,scene);
- node.parent=parent;node.position=pos;
- return node;
-}
+        // Interaction Anchor (where agent stands) & Touch Target (where IK hand reaches)
+        const forward = new BABYLON.Vector3(Math.sin(rotY), 0, Math.cos(rotY));
+        this.standPos = pos.add(forward.scale(1.15));
+        this.touchTarget = pos.add(new BABYLON.Vector3(0, 1.25, 0)).add(forward.scale(0.1));
 
-function makeAgent(c,i){
- const root=new BABYLON.TransformNode(c.name,scene);
- root.position=V(-2.7+i*1.8,0,0);
+        // User Picking
+        screen.actionManager = new BABYLON.ActionManager(scene);
+        screen.actionManager.registerAction(new BABYLON.ExecuteCodeAction(BABYLON.ActionManager.OnPickTrigger, () => {
+          logMsg("User", `Focused station: ${this.label}`);
+          camera.setTarget(this.root.position.add(new BABYLON.Vector3(0, 1.1, 0)));
+        }));
 
- const suit=material(c.name+"Suit",c.color,.18);
- const dark=material(c.name+"Dark","#192236");
- const hairMat=material(c.name+"Hair",
- ["#e6c87a","#9c2339","#233f38","#59418a"][i]);
+        this.redraw();
+      }
 
- const hips=joint("hips",root,V(0,1.02,0));
- part("pelvis",hips,V(0,0,0),V(.43,.32,.28),suit);
+      pushSample(v) {
+        this.value = Math.max(5, Math.min(99, v));
+        this.history.push(this.value);
+        if (this.history.length > 18) this.history.shift();
+        this.redraw();
+      }
 
- const torso=joint("torso",hips,V(0,.15,0));
- part("body",torso,V(0,.24,0),V(.48,.66,.30),suit);
+      redraw() {
+        const ctx = this.tex.getContext();
+        ctx.fillStyle = "#06101f";
+        ctx.fillRect(0, 0, 256, 160);
+        ctx.strokeStyle = this.colorHex;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(4, 4, 248, 152);
 
- const head=joint("head",torso,V(0,.72,0));
- part("face",head,V(0,.10,0),V(.32,.40,.31),skin);
- part("hair",head,V(0,.19,.045),V(.36,.35,.36),hairMat);
+        ctx.fillStyle = this.colorHex;
+        ctx.font = "bold 18px sans-serif";
+        ctx.fillText(this.label.toUpperCase(), 14, 28);
+        ctx.fillStyle = "#e2e8f0";
+        ctx.font = "bold 16px monospace";
+        ctx.fillText(`SIM ${this.value.toFixed(1)}`, 158, 28);
 
- const eyeMat=material(c.name+"Eyes","#101827");
- part("eyeL",head,V(-.065,.12,-.14),V(.038,.028,.018),eyeMat);
- part("eyeR",head,V(.065,.12,-.14),V(.038,.028,.018),eyeMat);
+        ctx.beginPath();
+        this.history.forEach((v, i) => {
+          const x = 16 + (i / (this.history.length - 1)) * 224;
+          const y = 142 - (v / 100) * 95;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = this.colorHex;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        this.tex.update();
+      }
+    }
 
- const arms=[],legs=[];
- for(const side of [-1,1]){
-  const arm=joint("shoulder",torso,V(side*.29,.44,0));
-  part("upperArm",arm,V(0,-.17,0),V(.14,.37,.14),suit);
-  const elbow=joint("elbow",arm,V(0,-.34,0));
-  part("forearm",elbow,V(0,-.15,0),V(.12,.32,.12),dark);
-  part("hand",elbow,V(0,-.33,0),V(.12,.17,.10),skin);
-  arms.push({arm,elbow,side});
+    const stations = [
+      new Station("market", "Market Intel", "#38bdf8", new BABYLON.Vector3(0, 0, -2.7), 0),
+      new Station("momentum", "Momentum", "#f43f5e", new BABYLON.Vector3(2.7, 0, 0), -Math.PI / 2),
+      new Station("risk", "Risk Shield", "#10b981", new BABYLON.Vector3(0, 0, 2.7), Math.PI),
+      new Station("scenario", "Scenario Lab", "#a855f7", new BABYLON.Vector3(-2.7, 0, 0), Math.PI / 2)
+    ];
 
-  const leg=joint("hip",hips,V(side*.13,-.08,0));
-  part("thigh",leg,V(0,-.22,0),V(.19,.48,.20),dark);
-  const knee=joint("knee",leg,V(0,-.44,0));
-  part("shin",knee,V(0,-.20,0),V(.15,.43,.16),suit);
-  part("foot",knee,V(0,-.42,-.06),V(.18,.12,.28),dark);
-  legs.push({leg,knee,side});
- }
+    // =========================================================================
+    // 4. ANALYTICAL 2-BONE IK & ARTICULATED AGENT RIG (Section 8)
+    // =========================================================================
+    function solveTwoBoneReach(shoulderNode, upperArm, forearm, targetWorld, upperLen, lowerLen, blend) {
+      if (blend <= 0.01) return;
+      const shoulderPos = shoulderNode.getAbsolutePosition();
+      const toTarget = targetWorld.subtract(shoulderPos);
+      const dist = Math.min(toTarget.length(), upperLen + lowerLen - 0.02);
+      const dir = toTarget.normalize();
 
- const halo=BABYLON.MeshBuilder.CreateTorus(
- c.name+"Halo",{diameter:.85,thickness:.025},scene
- );
- halo.parent=root;halo.position.y=.03;
- halo.material=material(c.name+"HaloMat",c.color,1);
+      // Law of cosines for elbow bend
+      const cosA = BABYLON.Scalar.Clamp((upperLen * upperLen + dist * dist - lowerLen * lowerLen) / (2 * upperLen * dist), -1, 1);
+      const cosB = BABYLON.Scalar.Clamp((upperLen * upperLen + lowerLen * lowerLen - dist * dist) / (2 * upperLen * lowerLen), -1, 1);
+      const pitch = Math.asin(BABYLON.Scalar.Clamp(dir.y, -1, 1));
+      const shoulderPitch = -(Math.PI / 2 - pitch) + Math.acos(cosA) * 0.5;
+      const elbowBend = -(Math.PI - Math.acos(cosB));
 
- const label=BABYLON.MeshBuilder.CreatePlane(
- c.name+"Label",{width:1.6,height:.35},scene
- );
- label.parent=root;label.position.y=2.45;
- label.billboardMode=BABYLON.Mesh.BILLBOARDMODE_ALL;
+      upperArm.rotation.x = BABYLON.Scalar.Lerp(upperArm.rotation.x, shoulderPitch, blend);
+      forearm.rotation.x = BABYLON.Scalar.Lerp(forearm.rotation.x, elbowBend, blend);
+    }
 
- const lt=new BABYLON.DynamicTexture(
- c.name+"Text",{width:512,height:128},scene,true
- );
- lt.hasAlpha=true;
- lt.drawText(c.name,null,85,"bold 55px Arial",c.color,"transparent",true);
- const lm=new BABYLON.StandardMaterial(c.name+"LabelMat",scene);
- lm.diffuseTexture=lt;lm.emissiveTexture=lt;
- lm.useAlphaFromDiffuseTexture=true;
- lm.disableLighting=true;
- label.material=lm;
+    class AutonomousAgent {
+      constructor(cfg) {
+        this.id = cfg.id;
+        this.name = cfg.name;
+        this.role = cfg.role;
+        this.colorHex = cfg.color;
+        this.homeStationId = cfg.homeStationId;
+        this.speed = cfg.speed;
 
- return {
-  ...c,root,hips,torso,head,arms,legs,
-  target:root.position.clone(),
-  state:"IDLE",timer:1+i*.6,
-  phase:i*2,priority:false
- };
-}
+        // HFSM State
+        this.state = "idle";
+        this.targetStation = null;
+        this.stateTimer = 1.5 + Math.random() * 2;
+        this.walkCycle = 0;
+        this.ikWeight = 0;
+        this.blinkTimer = 2 + Math.random() * 3;
+        this.recentStations = [];
+        this.urgentQueue = [];
 
-configs.forEach((c,i)=>agents.push(makeAgent(c,i)));
+        this.buildRig(cfg.spawn, BABYLON.Color3.FromHexString(cfg.color));
+      }
 
-function log(name,message,color="#8293ac"){
- const row=document.createElement("div");
- row.className="log";
- const time=new Date().toLocaleTimeString();
- row.textContent=time+" · "+name+" — "+message;
- row.style.color=color;
- const feed=document.getElementById("feed");
- feed.prepend(row);
- while(feed.children.length>35)feed.lastChild.remove();
-}
+      buildRig(spawn, accentColor) {
+        this.root = new BABYLON.TransformNode(`agent_${this.id}`, scene);
+        this.root.position = spawn.clone();
 
-function roster(){
- document.getElementById("roster").innerHTML=agents.map((a,i)=>
- `<div class="agent" onclick="focusAgent(${i})"
- style="border-left:3px solid ${a.color}">
- <b style="color:${a.color}">${a.name}</b>
- <p>${a.role}</p>
- <span id="state${i}">● ${a.state}</span>
- </div>`
- ).join("");
-}
-roster();
+        const bodyMat = new BABYLON.StandardMaterial(`body_${this.id}`, scene);
+        bodyMat.diffuseColor = new BABYLON.Color3(0.14, 0.18, 0.26);
+        const accentMat = new BABYLON.StandardMaterial(`accent_${this.id}`, scene);
+        accentMat.emissiveColor = accentColor;
+        accentMat.diffuseColor = accentColor;
 
-function setState(a,state){
- a.state=state;
- document.getElementById("state"+agents.indexOf(a)).textContent="● "+state;
-}
+        this.pelvis = BABYLON.MeshBuilder.CreateBox(`pelvis_${this.id}`, { width: 0.34, height: 0.16, depth: 0.2 }, scene);
+        this.pelvis.position.y = 0.92;
+        this.pelvis.parent = this.root;
+        this.pelvis.material = bodyMat;
 
-function moveToStation(a){
- const s=stations[a.station];
- a.target=V(s.x,0,s.z-1);
- setState(a,"NAVIGATING");
-}
+        this.torso = BABYLON.MeshBuilder.CreateBox(`torso_${this.id}`, { width: 0.38, height: 0.48, depth: 0.22 }, scene);
+        this.torso.position.y = 0.32;
+        this.torso.parent = this.pelvis;
+        this.torso.material = bodyMat;
 
-function triggerEvent(type){
- let a=agents[type==="risk"?2:type==="momentum"?1:0];
- a.priority=true;
- moveToStation(a);
- signalCount++;
- document.getElementById("signals").textContent=signalCount;
- log("ORACLE",type.toUpperCase()+" event received","#55e6ff");
- log(a.name,"Investigating simulated market event",a.color);
-}
+        const core = BABYLON.MeshBuilder.CreateSphere(`core_${this.id}`, { diameter: 0.12 }, scene);
+        core.position = new BABYLON.Vector3(0, 0.05, 0.11);
+        core.parent = this.torso;
+        core.material = accentMat;
 
-function focusAgent(i){
- selected=i;
- if(i<0){
-  camera.setTarget(V(0,1,0));
-  camera.radius=15;
- }else{
-  camera.setTarget(agents[i].root.position.add(V(0,1.1,0)));
-  camera.radius=5.5;
- }
-}
+        this.head = BABYLON.MeshBuilder.CreateSphere(`head_${this.id}`, { diameter: 0.24 }, scene);
+        this.head.position.y = 0.38;
+        this.head.parent = this.torso;
+        this.head.material = bodyMat;
 
-function togglePause(){
- paused=!paused;
- document.getElementById("pause").textContent=paused?"Resume":"Pause";
-}
+        this.visor = BABYLON.MeshBuilder.CreateBox(`visor_${this.id}`, { width: 0.18, height: 0.05, depth: 0.06 }, scene);
+        this.visor.position = new BABYLON.Vector3(0, 0.02, 0.1);
+        this.visor.parent = this.head;
+        this.visor.material = accentMat;
 
-let elapsed=0;
+        // Arms (Right arm driven by 2-bone IK during station interaction)
+        this.shoulderR = new BABYLON.TransformNode(`shR_${this.id}`, scene);
+        this.shoulderR.position = new BABYLON.Vector3(0.24, 0.18, 0);
+        this.shoulderR.parent = this.torso;
 
-function updateAgent(a,dt){
- a.timer-=dt;
- a.phase+=dt;
- let walking=false;
+        this.upperArmR = BABYLON.MeshBuilder.CreateCapsule(`uaR_${this.id}`, { radius: 0.05, height: 0.32 }, scene);
+        this.upperArmR.setPivotPoint(new BABYLON.Vector3(0, 0.14, 0));
+        this.upperArmR.position.y = -0.14;
+        this.upperArmR.parent = this.shoulderR;
+        this.upperArmR.material = bodyMat;
 
- if(a.state==="IDLE"&&a.timer<=0){
-  moveToStation(a);
- }
+        this.forearmR = BABYLON.MeshBuilder.CreateCapsule(`faR_${this.id}`, { radius: 0.045, height: 0.30 }, scene);
+        this.forearmR.setPivotPoint(new BABYLON.Vector3(0, 0.13, 0));
+        this.forearmR.position.y = -0.26;
+        this.forearmR.parent = this.upperArmR;
+        this.forearmR.material = accentMat;
 
- if(a.state==="NAVIGATING"){
-  const d=a.target.subtract(a.root.position);
-  const distance=d.length();
-  if(distance>.08){
-   walking=true;
-   const step=Math.min(distance,dt*1.45);
-   a.root.position.addInPlace(d.normalize().scale(step));
-   const desired=Math.atan2(-d.x,-d.z);
-   const angle=Math.atan2(
-    Math.sin(desired-a.root.rotation.y),
-    Math.cos(desired-a.root.rotation.y)
-   );
-   a.root.rotation.y+=angle*Math.min(1,dt*7);
-  }else{
-   setState(a,"ANALYZING");
-   a.timer=3+Math.random()*4;
-   log(a.name,"Inspecting "+stations[a.station].name,a.color);
-  }
- }
+        this.armL = BABYLON.MeshBuilder.CreateCapsule(`armL_${this.id}`, { radius: 0.05, height: 0.56 }, scene);
+        this.armL.setPivotPoint(new BABYLON.Vector3(0, 0.24, 0));
+        this.armL.position = new BABYLON.Vector3(-0.24, -0.06, 0);
+        this.armL.parent = this.torso;
+        this.armL.material = bodyMat;
 
- if(a.state==="ANALYZING"&&a.timer<=0){
-  setState(a,"REPORTING");
-  a.timer=2.5;
-  log(a.name,"Analysis complete. Reporting to Oracle.",a.color);
- }
+        // Legs
+        this.legL = BABYLON.MeshBuilder.CreateCapsule(`legL_${this.id}`, { radius: 0.065, height: 0.86 }, scene);
+        this.legL.setPivotPoint(new BABYLON.Vector3(0, 0.4, 0));
+        this.legL.position = new BABYLON.Vector3(-0.11, -0.45, 0);
+        this.legL.parent = this.pelvis;
+        this.legL.material = bodyMat;
 
- if(a.state==="REPORTING"&&a.timer<=0){
-  setState(a,"IDLE");
-  a.timer=3+Math.random()*5;
-  a.priority=false;
-  a.station=(a.station+1+Math.floor(Math.random()*2))%4;
- }
+        this.legR = BABYLON.MeshBuilder.CreateCapsule(`legR_${this.id}`, { radius: 0.065, height: 0.86 }, scene);
+        this.legR.setPivotPoint(new BABYLON.Vector3(0, 0.4, 0));
+        this.legR.position = new BABYLON.Vector3(0.11, -0.45, 0);
+        this.legR.parent = this.pelvis;
+        this.legR.material = bodyMat;
+      }
 
- const smooth=Math.min(1,dt*9);
- const approach=(current,target)=>current+(target-current)*smooth;
+      releaseStation() {
+        if (this.targetStation && this.targetStation.reservedBy === this.id) {
+          this.targetStation.reservedBy = null;
+        }
+        this.targetStation = null;
+      }
 
- a.hips.position.y=1.02+(walking?
-  Math.abs(Math.sin(elapsed*7))*.035:
-  Math.sin(a.phase*2)*.012);
+      // Utility Scheduler (called at ~3 Hz)
+      decideNextTask(allStations) {
+        if (this.state !== "idle") return;
+        if (this.stateTimer > 0 && this.urgentQueue.length === 0) return;
 
- a.torso.rotation.z=Math.sin(a.phase*1.4)*.018;
- a.head.rotation.y=Math.sin(a.phase*.7)*.17;
- a.head.rotation.x=Math.sin(a.phase*1.1)*.045;
+        let chosen = null;
+        if (this.urgentQueue.length > 0) {
+          const req = this.urgentQueue.shift();
+          const st = allStations.find(s => s.id === req.stationId);
+          if (st && (!st.reservedBy || st.reservedBy === this.id)) chosen = st;
+        }
 
- a.legs.forEach(({leg,knee,side})=>{
-  const swing=walking?Math.sin(elapsed*7)*side*.48:0;
-  leg.rotation.x=approach(leg.rotation.x,swing);
-  knee.rotation.x=approach(knee.rotation.x,
-   walking?Math.max(0,-swing)*.8:0);
- });
+        if (!chosen) {
+          let bestScore = -Infinity;
+          for (const st of allStations) {
+            if (st.reservedBy && st.reservedBy !== this.id) continue;
+            const dist = BABYLON.Vector3.Distance(this.root.position, st.standPos);
+            const relevance = st.id === this.homeStationId ? 0.55 : 0.25;
+            const repPenalty = this.recentStations.includes(st.id) ? 0.45 : 0;
+            const score = relevance + Math.random() * 0.35 - dist * 0.08 - repPenalty;
+            if (score > bestScore) { bestScore = score; chosen = st; }
+          }
+        }
 
- a.arms.forEach(({arm,elbow,side})=>{
-  let angle=walking?Math.sin(elapsed*7)*-side*.32:0;
-  let bend=0;
-  if(a.state==="ANALYZING"&&side===1){
-   angle=-.85+Math.sin(a.phase*3)*.12;
-   bend=-.5;
-  }
-  if(a.state==="REPORTING"){
-   angle=-.45+Math.sin(a.phase*4)*.15;
-   bend=-.65;
-  }
-  arm.rotation.x=approach(arm.rotation.x,angle);
-  arm.rotation.z=side*.08;
-  elbow.rotation.x=approach(elbow.rotation.x,bend);
- });
-}
+        if (chosen) {
+          chosen.reservedBy = this.id;
+          this.targetStation = chosen;
+          this.state = "navigate";
+          this.recentStations.push(chosen.id);
+          if (this.recentStations.length > 2) this.recentStations.shift();
+        } else {
+          this.stateTimer = 1.2;
+        }
+      }
 
-const chart=document.getElementById("chart");
-const ctx=chart.getContext("2d");
-let prices=Array.from({length:55},(_,i)=>100+i*.08+Math.random()*2);
+      // Per-frame Locomotion, IK & Face Update
+      update(dt, allAgents) {
+        this.stateTimer -= dt;
 
-function drawChart(){
- chart.width=chart.clientWidth*2;
- chart.height=chart.clientHeight*2;
- const w=chart.width,h=chart.height;
- ctx.clearRect(0,0,w,h);
- ctx.strokeStyle="#233047";
- ctx.lineWidth=1;
- for(let i=1;i<5;i++){
-  ctx.beginPath();ctx.moveTo(0,h*i/5);
-  ctx.lineTo(w,h*i/5);ctx.stroke();
- }
- const min=Math.min(...prices)-.5;
- const max=Math.max(...prices)+.5;
- ctx.beginPath();
- prices.forEach((p,i)=>{
-  const x=i*w/(prices.length-1);
-  const y=h-10-(p-min)/(max-min)*(h-20);
-  if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
- });
- ctx.strokeStyle="#55e6ff";
- ctx.lineWidth=3;
- ctx.stroke();
- ctx.lineTo(w,h);ctx.lineTo(0,h);ctx.closePath();
- const g=ctx.createLinearGradient(0,0,0,h);
- g.addColorStop(0,"#55e6ff44");
- g.addColorStop(1,"#55e6ff00");
- ctx.fillStyle=g;ctx.fill();
-}
+        // Blink scheduling (Layer D)
+        this.blinkTimer -= dt;
+        if (this.blinkTimer <= 0) {
+          this.visor.scaling.y = 0.15;
+          if (this.blinkTimer <= -0.12) {
+            this.visor.scaling.y = 1.0;
+            this.blinkTimer = 2.5 + Math.random() * 3.5;
+          }
+        }
 
-setInterval(()=>{
- if(paused)return;
- prices.push(prices[prices.length-1]+(Math.random()-.48)*1.1);
- prices.shift();drawChart();
-},1500);
+        let moving = false;
+        let targetIK = 0;
 
-setInterval(()=>{
- if(!paused)triggerEvent(
- ["momentum","risk","scan"][Math.floor(Math.random()*3)]
- );
-},18000);
+        if (this.state === "navigate" && this.targetStation) {
+          const toGoal = this.targetStation.standPos.subtract(this.root.position);
+          toGoal.y = 0;
+          const dist = toGoal.length();
 
-engine.runRenderLoop(()=>{
- const dt=Math.min(engine.getDeltaTime()/1000,.05);
- if(!paused){
-  elapsed+=dt;
-  agents.forEach(a=>updateAgent(a,dt));
- }
- if(selected>=0){
-  const target=agents[selected].root.position.add(V(0,1.1,0));
-  camera.setTarget(BABYLON.Vector3.Lerp(camera.target,target,.06));
- }
- scene.render();
-});
+          if (dist < 0.16) {
+            this.state = "orient";
+            this.stateTimer = 0.6;
+          } else {
+            moving = true;
+            const dir = toGoal.normalize();
 
-window.addEventListener("resize",()=>{
- engine.resize();drawChart();
-});
+            // Separation steering to prevent crowding
+            const sep = new BABYLON.Vector3(0, 0, 0);
+            for (const other of allAgents) {
+              if (other === this) continue;
+              const diff = this.root.position.subtract(other.root.position);
+              diff.y = 0;
+              const d = diff.length();
+              if (d > 0.001 && d < 1.1) sep.addInPlace(diff.normalize().scale((1.1 - d) * 1.4));
+            }
 
-drawChart();
-log("SYSTEM","Living Desk initialized","#55e6ff");
-log("ORACLE","All agents online. Simulation only.","#50efa8");
-</script>
+            const vel = dir.add(sep).normalize().scale(this.speed * dt);
+            this.root.position.addInPlace(vel);
+            const desiredYaw = Math.atan2(vel.x, vel.z);
+            this.root.rotation.y = lerpAngle(this.root.rotation.y, desiredYaw, Math.min(1, dt * 7));
+          }
+        } else if (this.state === "orient" && this.targetStation) {
+          const look = this.targetStation.root.position.subtract(this.root.position);
+          const desiredYaw = Math.atan2(look.x, look.z);
+          this.root.rotation.y = lerpAngle(this.root.rotation.y, desiredYaw, Math.min(1, dt * 8));
+          if (this.stateTimer <= 0) {
+            this.state = "reach";
+            this.stateTimer = 2.6;
+            logMsg(this.name, `Inspecting ${this.targetStation.label} terminal.`);
+          }
+        } else if (this.state === "reach" && this.targetStation) {
+          targetIK = 1;
+          if (this.stateTimer <= 0) {
+            this.targetStation.pushSample(this.targetStation.value + (Math.random() - 0.48) * 14);
+            this.releaseStation();
+            this.state = "idle";
+            this.stateTimer = 1.8 + Math.random() * 2.2;
+          }
+        }
+
+        // Layer A: Procedural Walk / Idle Blend
+        if (moving) {
+          this.walkCycle += dt * this.speed * 5.2;
+          const swing = Math.sin(this.walkCycle) * 0.52;
+          this.legL.rotation.x = swing;
+          this.legR.rotation.x = -swing;
+          this.armL.rotation.x = -swing * 0.6;
+          this.upperArmR.rotation.x = swing * 0.6;
+          this.forearmR.rotation.x = -0.25;
+          this.pelvis.position.y = 0.92 + Math.abs(Math.sin(this.walkCycle)) * 0.04;
+        } else {
+          this.walkCycle += dt * 1.8;
+          this.legL.rotation.x = BABYLON.Scalar.Lerp(this.legL.rotation.x, 0, dt * 8);
+          this.legR.rotation.x = BABYLON.Scalar.Lerp(this.legR.rotation.x, 0, dt * 8);
+          this.armL.rotation.x = BABYLON.Scalar.Lerp(this.armL.rotation.x, 0, dt * 6);
+          this.upperArmR.rotation.x = BABYLON.Scalar.Lerp(this.upperArmR.rotation.x, 0, dt * 6);
+          this.forearmR.rotation.x = BABYLON.Scalar.Lerp(this.forearmR.rotation.x, -0.15, dt * 6);
+          this.pelvis.position.y = 0.92 + Math.sin(this.walkCycle) * 0.012;
+        }
+
+        // Layer C: Two-Bone Arm IK
+        this.ikWeight = BABYLON.Scalar.Lerp(this.ikWeight, targetIK, Math.min(1, dt * 6));
+        if (this.ikWeight > 0.02 && this.targetStation) {
+          solveTwoBoneReach(this.shoulderR, this.upperArmR, this.forearmR, this.targetStation.touchTarget, 0.30, 0.28, this.ikWeight);
+        }
+      }
+    }
+
+    function lerpAngle(a, b, t) {
+      let diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      return a + diff * t;
+    }
+
+    const agents = [
+      new AutonomousAgent({ id: "diamond", name: "Diamond", role: "Market Intel", color: "#38bdf8", homeStationId: "market", speed: 1.45, spawn: new BABYLON.Vector3(-0.8, 0, -1.0) }),
+      new AutonomousAgent({ id: "ruby", name: "Ruby", role: "Momentum", color: "#f43f5e", homeStationId: "momentum", speed: 1.85, spawn: new BABYLON.Vector3(1.0, 0, -0.6) }),
+      new AutonomousAgent({ id: "emerald", name: "Emerald", role: "Risk Intel", color: "#10b981", homeStationId: "risk", speed: 1.35, spawn: new BABYLON.Vector3(0.8, 0, 1.0) }),
+      new AutonomousAgent({ id: "amethyst", name: "Amethyst", role: "Predictive", color: "#a855f7", homeStationId: "scenario", speed: 1.40, spawn: new BABYLON.Vector3(-1.0, 0, 0.8) })
+    ];
+
+    // Subscribe Agents to Simulated Event Bus
+    eventBus.on(evt => {
+      if (evt.type === "market.signal") {
+        const ruby = agents.find(a => a.id === "ruby");
+        ruby.urgentQueue.push({ stationId: "momentum" });
+        stations.find(s => s.id === "momentum").pushSample(evt.payload.score * 100);
+        logMsg("Oracle-Sim", `Momentum signal ${evt.payload.symbol} (${(evt.payload.score * 100).toFixed(0)}%) → Ruby`);
+      } else if (evt.type === "risk.alert") {
+        const emerald = agents.find(a => a.id === "emerald");
+        emerald.urgentQueue.push({ stationId: "risk" });
+        stations.find(s => s.id === "risk").pushSample(evt.payload.riskLevel * 100);
+        logMsg("Oracle-Sim", `Risk alert (${evt.payload.reason}) → Emerald`);
+      }
+    });
+
+    // =========================================================================
+    // 5. PHASE 2 GLB RIG ADAPTER (Load & Audit Any Licensed GLB)
+    // =========================================================================
+    let loadedGlbRoot = null;
+    document.getElementById("glbInput").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      if (loadedGlbRoot) loadedGlbRoot.dispose();
+      try {
+        const res = await BABYLON.SceneLoader.ImportMeshAsync("", "", file, scene);
+        loadedGlbRoot = res.meshes[0];
+        loadedGlbRoot.position = new BABYLON.Vector3(0, 0, 0);
+        const boneCount = res.skeletons[0] ? res.skeletons[0].bones.length : 0;
+        const clips = res.animationGroups.map(g => g.name);
+        if (res.animationGroups.length > 0) res.animationGroups[0].start(true);
+        logMsg("RigAdapter", `Loaded ${file.name} | Bones: ${boneCount} | Clips: [${clips.join(", ") || "none"}]`);
+      } catch (err) {
+        logMsg("RigAdapter", `GLB load failed: ${err.message}`);
+      }
+    });
+
+    // =========================================================================
+    // 6. UI CONTROLS, TELEMETRY & RENDER LOOP
+    // =========================================================================
+    let evtCounter = 1;
+    document.getElementById("btnMomentum").onclick = () => {
+      eventBus.emit({ version: 1, id: `evt-${evtCounter++}`, type: "market.signal", mode: "simulation", payload: { symbol: "SIM-SOL", score: 0.65 + Math.random() * 0.3 } });
+    };
+    document.getElementById("btnRisk").onclick = () => {
+      eventBus.emit({ version: 1, id: `evt-${evtCounter++}`, type: "risk.alert", mode: "simulation", payload: { reason: "Simulated volatility spike", riskLevel: 0.75 + Math.random() * 0.2 } });
+    };
+    document.getElementById("btnQuality").onclick = () => {
+      const order = ["Mobile", "Desktop", "Low"];
+      applyQuality(order[(order.indexOf(qualityMode) + 1) % order.length]);
+    };
+
+    const agentListEl = document.getElementById("agentList");
+    const perfPill = document.getElementById("perfPill");
+    const frameTimes = [];
+    let schedulerAcc = 0;
+    let uiAcc = 0;
+    let paused = false;
+
+    document.addEventListener("visibilitychange", () => { paused = document.hidden; });
+
+    engine.runRenderLoop(() => {
+      if (paused) return;
+      const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
+
+      schedulerAcc += dt;
+      if (schedulerAcc >= 0.33) {
+        schedulerAcc = 0;
+        agents.forEach(a => a.decideNextTask(stations));
+      }
+
+      agents.forEach(a => a.update(dt, agents));
+      scene.render();
+
+      frameTimes.push(engine.getDeltaTime());
+      if (frameTimes.length > 60) frameTimes.shift();
+
+      uiAcc += dt;
+      if (uiAcc >= 0.5) {
+        uiAcc = 0;
+        const sorted = [...frameTimes].sort((a, b) => a - b);
+        const p95 = sorted[Math.floor(sorted.length * 0.95)] || 0;
+        perfPill.textContent = `FPS: ${engine.getFps().toFixed(0)} | p95: ${p95.toFixed(1)}ms | Meshes: ${scene.getActiveMeshes().length}`;
+        agentListEl.innerHTML = agents.map(a =>
+          `<div class="agent-row"><span><span class="dot" style="background:${a.colorHex}"></span><b>${a.name}</b> (${a.role})</span><span>${a.state}${a.targetStation ? " → " + a.targetStation.label : ""}</span></div>`
+        ).join("");
+      }
+    });
+
+    window.addEventListener("resize", () => engine.resize());
+    logMsg("System", "Oracle X Living Desk initialized (Simulation Mode).");
+  })();
+  </script>
 </body>
 </html>
