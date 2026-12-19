@@ -54,7 +54,8 @@
       border-radius: 10px; padding: 8px 10px; pointer-events: auto; max-height: 155px; overflow-y: auto;
     }
     .card h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px; color: var(--cyan); margin-bottom: 6px; }
-    .agent-row { display: flex; justify-content: space-between; font-size: 12px; padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+    .agent-row { display: flex; justify-content: space-between; font-size: 12px; padding: 3px 0; width: 100%; color: inherit; background: none; border: none; border-bottom: 1px solid rgba(255,255,255,0.06); text-align: left; cursor: pointer; }
+    .agent-row[aria-pressed="true"], .agent-row:hover { color: var(--cyan); }
     .agent-row:last-child { border-bottom: none; }
     .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
     .log-entry { font-size: 11px; color: var(--muted); padding: 2px 0; line-height: 1.35; }
@@ -104,7 +105,7 @@
 
   <div class="hud-bottom">
     <div class="card" aria-label="Agent Status">
-      <h3>Autonomous Agents</h3>
+      <h3>Tap to follow <a style="float:right;color:inherit" href="./rig-lab/?operator">Rig Lab ↗</a></h3>
       <div id="agentList"></div>
     </div>
     <div class="card" aria-label="Activity Log">
@@ -115,6 +116,8 @@
 
   <script src="https://cdn.babylonjs.com/babylon.js"></script>
   <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+  <script src="./rig-lab/rig-lab-core.js"></script>
+  <script src="./operator-rig.js"></script>
   <script>
   (() => {
     "use strict";
@@ -195,7 +198,13 @@
     camera.wheelPrecision = 30;
     camera.pinchPrecision = 40;
 
+    let following = null;
+    function followRadius() {
+      return Math.max(3.65, 3 * canvas.clientHeight / canvas.clientWidth,
+        canvas.clientHeight <= 520 ? 5 : 0);
+    }
     function frameView(target, angle, tilt, radius) {
+      following = null;
       camera.inertialAlphaOffset = camera.inertialBetaOffset = camera.inertialRadiusOffset = 0;
       camera.inertialPanningX = camera.inertialPanningY = 0;
       camera.setTarget(target);
@@ -259,6 +268,7 @@
         const baseMat = new BABYLON.StandardMaterial(`baseMat_${id}`, scene);
         baseMat.diffuseColor = new BABYLON.Color3(0.08, 0.11, 0.18);
         base.material = baseMat;
+        this.base = base;
 
         // Holographic Screen
         this.tex = new BABYLON.DynamicTexture(`tex_${id}`, { width: 256, height: 160 }, scene, false);
@@ -410,6 +420,125 @@
       if (station.transfer === "docked") station.signal.scaling.setAll(1 - smooth((elapsed - 2.05) / 0.45));
     }
 
+    // Positions are world-space meters. Only the swinging foot may move.
+    const HIP = 0.108, ANKLE = 0.082, SEGMENT = 0.434;
+    function angleDelta(from, to) {
+      return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+    }
+
+    class FootPlanner {
+      constructor(position, yaw) {
+        this.feet = [-1, 1].map(side => ({
+          side, x: position.x + side * HIP * Math.cos(yaw),
+          z: position.z - side * HIP * Math.sin(yaw), y: ANKLE, yaw
+        }));
+        this.swing = null;
+        this.next = 0;
+      }
+
+      update(dt, root, yaw, vx, vz, remaining) {
+        const speed = Math.hypot(vx, vz);
+        const cos = Math.cos(yaw), sin = Math.sin(yaw);
+        for (const foot of this.feet) {
+          foot.hipX = root.x + foot.side * HIP * cos;
+          foot.hipZ = root.z - foot.side * HIP * sin;
+        }
+        if (!this.swing) {
+          // Small steps also let a stationary character turn or settle into stance.
+          for (const i of [this.next, 1 - this.next]) {
+            const foot = this.feet[i];
+            const error = Math.hypot(foot.hipX - foot.x, foot.hipZ - foot.z);
+            if (error < 0.042 && Math.abs(angleDelta(foot.yaw, yaw)) < 0.24) continue;
+            this.swing = { foot, x: foot.x, z: foot.z, yaw: foot.yaw, elapsed: 0,
+              duration: speed < 0.22 ? 0.18 : Math.min(0.32, 0.43 / speed) };
+            this.next = 1 - i;
+            break;
+          }
+        }
+
+        if (this.swing) {
+          const step = this.swing, foot = step.foot;
+          // Finish the swing sooner if the planted leg is nearing full extension.
+          const support = this.feet[this.next];
+          const trail = Math.hypot(support.hipX - support.x, support.hipZ - support.z);
+          step.elapsed += dt * (1 + Math.max(0, trail - 0.16) * 8);
+          const t = step.elapsed + 1e-8 >= step.duration ? 1 : step.elapsed / step.duration;
+          const weight = t * t * (3 - 2 * t);
+          // Predict a half stride beyond landing. Shorten it as the agent brakes.
+          const lead = Math.min(step.duration * (1.56 - t), remaining / Math.max(speed, 0.001));
+          const tx = foot.hipX + vx * lead, tz = foot.hipZ + vz * lead;
+          foot.x = step.x + (tx - step.x) * weight;
+          foot.z = step.z + (tz - step.z) * weight;
+          foot.yaw = lerpAngle(step.yaw, yaw, weight);
+          const lift = Math.min(0.105, 0.038 + Math.hypot(tx - step.x, tz - step.z) * 0.09);
+          foot.y = ANKLE + lift * 16 * t * t * (1-t) * (1-t);
+          if (t === 1) this.swing = null;
+        }
+        // Lower the hips when a planted leg is near extension.
+        let ceiling = Infinity;
+        for (const f of this.feet) {
+          const horizontal2 = (f.hipX - f.x) ** 2 + (f.hipZ - f.z) ** 2;
+          ceiling = Math.min(ceiling, f.y + Math.sqrt(Math.max(0, (2*SEGMENT - 0.003) ** 2 - horizontal2)));
+        }
+        return ceiling;
+      }
+    }
+
+    function buildLeg(id, body, accent) {
+      const link = name => {
+        const mesh = BABYLON.MeshBuilder.CreateCapsule(name + id,
+          { radius: 0.065, height: SEGMENT + 0.065, tessellation: 10, subdivisions: 1 }, scene);
+        mesh.material = body;
+        mesh.rotationQuaternion = BABYLON.Quaternion.Identity();
+        mesh.isPickable = false;
+        return mesh;
+      };
+      const knee = BABYLON.MeshBuilder.CreateSphere("knee" + id, { diameter: 0.126, segments: 6 }, scene);
+      knee.material = accent;
+      const boot = BABYLON.MeshBuilder.CreateBox("boot" + id, { width: 0.135, height: 0.10, depth: 0.245 }, scene);
+      boot.material = body;
+      knee.isPickable = boot.isPickable = false;
+      return { thigh: link("thigh"), shin: link("shin"), knee, boot };
+    }
+
+    const down = new BABYLON.Vector3(0, -1, 0);
+    function placeLink(mesh, start, end) {
+      BABYLON.Vector3.LerpToRef(start, end, 0.5, mesh.position);
+      const direction = end.subtract(start).normalize();
+      BABYLON.Quaternion.FromUnitVectorsToRef(down, direction, mesh.rotationQuaternion);
+    }
+
+    function poseLeg(leg, foot, hipY, yaw) {
+      const hip = new BABYLON.Vector3(foot.hipX, hipY, foot.hipZ);
+      const ankle = new BABYLON.Vector3(foot.x, foot.y, foot.z);
+      const axis = ankle.subtract(hip);
+      const bend = Math.sqrt(Math.max(0, SEGMENT ** 2 - axis.lengthSquared() * 0.25));
+      axis.normalize();
+      // Project the facing direction onto the knee plane so both knees flex forward.
+      const pole = new BABYLON.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+      pole.subtractInPlace(axis.scale(BABYLON.Vector3.Dot(axis, pole))).normalize();
+      const knee = leg.knee.position;
+      BABYLON.Vector3.LerpToRef(hip, ankle, 0.5, knee);
+      knee.addInPlace(pole.scale(bend));
+      placeLink(leg.thigh, hip, knee);
+      placeLink(leg.shin, knee, ankle);
+      leg.boot.position.set(foot.x + 0.04 * Math.sin(foot.yaw), foot.y - ANKLE + 0.05,
+        foot.z + 0.04 * Math.cos(foot.yaw));
+      leg.boot.rotation.y = foot.yaw;
+    }
+
+    // Small contact shadows make the support foot legible on a flat deck.
+    const contactMat = new BABYLON.StandardMaterial("contact",scene);
+    contactMat.disableLighting = true;
+    contactMat.alpha = .45;
+    function contactShadow(name) {
+      const disc = BABYLON.MeshBuilder.CreateDisc(name,{radius:1,tessellation:18,sideOrientation:BABYLON.Mesh.DOUBLESIDE},scene);
+      disc.material = contactMat;
+      disc.rotation.x = Math.PI/2;
+      disc.isPickable = false;
+      return disc;
+    }
+
     class AutonomousAgent {
       constructor(cfg) {
         this.id = cfg.id;
@@ -423,7 +552,8 @@
         this.state = "idle";
         this.targetStation = null;
         this.stateTimer = 1.5 + Math.random() * 2;
-        this.walkCycle = 0;
+        this.strideSpeed = 0;
+        this.breath = Math.random() * Math.PI * 2;
         this.blinkTimer = 2 + Math.random() * 3;
         this.recentStations = [];
         this.pendingStation = null;
@@ -497,18 +627,9 @@
         this.armL.parent = this.torso;
         this.armL.material = bodyMat;
 
-        // Legs
-        this.legL = BABYLON.MeshBuilder.CreateCapsule(`legL_${this.id}`, { radius: 0.065, height: 0.86 }, scene);
-        this.legL.setPivotPoint(new BABYLON.Vector3(0, 0.4, 0));
-        this.legL.position = new BABYLON.Vector3(-0.11, -0.45, 0);
-        this.legL.parent = this.pelvis;
-        this.legL.material = bodyMat;
-
-        this.legR = BABYLON.MeshBuilder.CreateCapsule(`legR_${this.id}`, { radius: 0.065, height: 0.86 }, scene);
-        this.legR.setPivotPoint(new BABYLON.Vector3(0, 0.4, 0));
-        this.legR.position = new BABYLON.Vector3(0.11, -0.45, 0);
-        this.legR.parent = this.pelvis;
-        this.legR.material = bodyMat;
+        this.shadows = ["L","R"].map(s => contactShadow(this.id+s));
+        this.gait = new FootPlanner(spawn, this.root.rotation.y);
+        this.legs = [-1, 1].map(side => buildLeg(this.id + "_" + side, bodyMat, accentMat));
       }
 
       releaseStation() {
@@ -581,7 +702,8 @@
           }
         }
 
-        let moving = false;
+        let vx = 0, vz = 0, remaining = 0;
+        let gazeYaw = 0;
         this.shoulderR.rotation.y = 0;
 
         if (this.state === "depart" || (this.state === "navigate" && this.targetStation)) {
@@ -597,14 +719,13 @@
             this.stateTimer = 1 + Math.random() * 2.2;
           } else if (dist < 0.035) {
             this.state = "orient";
-            this.stateTimer = 0.6;
+            this.stateTimer = 0.78;
           } else if (this.stateTimer <= 0) {
             logMsg(this.name, "Path blocked. Releasing " + this.targetStation.label + ".");
             this.releaseStation();
             this.state = "idle";
             this.stateTimer = 1;
           } else {
-            moving = true;
             const dir = toGoal.normalize();
 
             // Separation steering to prevent crowding
@@ -619,15 +740,26 @@
 
             // Do not let repulsion cancel all forward progress in a narrow aisle.
             if (sep.length() > 0.8) sep.normalize().scaleInPlace(0.8);
-            const vel = dir.add(sep).normalize().scale(Math.min(dist, this.speed * dt));
-            this.root.position.addInPlace(vel);
-            const desiredYaw = Math.atan2(vel.x, vel.z);
-            this.root.rotation.y = lerpAngle(this.root.rotation.y, desiredYaw, Math.min(1, dt * 7));
+            const path = dir.add(sep).normalize();
+            const desiredYaw = Math.atan2(path.x, path.z);
+            const turn = angleDelta(this.root.rotation.y, desiredYaw);
+            this.root.rotation.y += Math.max(-5 * dt, Math.min(5 * dt, turn));
+            gazeYaw = Math.max(-0.48, Math.min(0.48, turn));
+            const targetSpeed = Math.min(this.speed, Math.sqrt(6 * dist)) * Math.max(0, Math.cos(turn));
+            this.strideSpeed += Math.max(-5 * dt, Math.min(3.8 * dt, targetSpeed - this.strideSpeed));
+            const speed = Math.min(this.strideSpeed, dist / Math.max(dt, 0.001));
+            vx = path.x * speed;
+            vz = path.z * speed;
+            this.root.position.x += vx * dt;
+            this.root.position.z += vz * dt;
+            remaining = Math.max(0, dist - speed * dt);
           }
         } else if (this.state === "orient" && this.targetStation) {
           const look = this.targetStation.root.position.subtract(this.root.position);
           const desiredYaw = Math.atan2(look.x, look.z);
-          this.root.rotation.y = lerpAngle(this.root.rotation.y, desiredYaw, Math.min(1, dt * 8));
+          const turn = angleDelta(this.root.rotation.y, desiredYaw);
+          gazeYaw = Math.max(-0.45, Math.min(0.45, turn));
+          this.root.rotation.y += Math.max(-6 * dt, Math.min(6 * dt, turn));
           if (this.stateTimer <= 0) {
             this.state = "reach";
             this.stateTimer = 2.6;
@@ -644,35 +776,42 @@
           }
         }
 
-        // Layer A: Procedural Walk / Idle Blend
-        if (moving) {
-          this.walkCycle += dt * this.speed * 5.2;
-          const swing = Math.sin(this.walkCycle) * 0.52;
-          this.legL.rotation.x = swing;
-          this.legR.rotation.x = -swing;
-          this.armL.rotation.x = -swing * 0.6;
-          this.upperArmR.rotation.x = swing * 0.6;
-          this.forearmR.rotation.x = -0.25;
-          this.pelvis.position.y = 0.92 + Math.abs(Math.sin(this.walkCycle)) * 0.04;
-        } else {
-          this.walkCycle += dt * 1.8;
-          this.legL.rotation.x = BABYLON.Scalar.Lerp(this.legL.rotation.x, 0, dt * 8);
-          this.legR.rotation.x = BABYLON.Scalar.Lerp(this.legR.rotation.x, 0, dt * 8);
-          this.armL.rotation.x = BABYLON.Scalar.Lerp(this.armL.rotation.x, 0, dt * 6);
-          this.upperArmR.rotation.x = BABYLON.Scalar.Lerp(this.upperArmR.rotation.x, 0, dt * 6);
-          this.forearmR.rotation.x = BABYLON.Scalar.Lerp(this.forearmR.rotation.x, -0.15, dt * 6);
-          this.pelvis.position.y = 0.92 + Math.sin(this.walkCycle) * 0.012;
+        if (!remaining) this.strideSpeed = 0;
+        const yaw = this.root.rotation.y;
+        const ceiling = this.gait.update(dt, this.root.position, yaw, vx, vz, remaining);
+        const [left, right] = this.gait.feet;
+        const stride = (left.x - right.x) * Math.sin(yaw) + (left.z - right.z) * Math.cos(yaw);
+        const swing = Math.max(-0.38, Math.min(0.38, stride * 0.72));
+        const blend = 1 - Math.exp(-13 * dt);
+        const ease = BABYLON.Scalar.Lerp;
+        this.breath += dt * 1.8;
+        const lift = left.y + right.y - 2 * ANKLE;
+        const height = 0.933 + 0.005 * Math.sin(this.breath) + lift * 0.23;
+        this.pelvis.position.y = Math.min(ceiling, ease(this.pelvis.position.y, height, blend));
+        for (let i = 0; i < 2; i++) {
+          const foot = this.gait.feet[i], shadow = this.shadows[i];
+          poseLeg(this.legs[i], foot, this.pelvis.position.y, yaw);
+          const boot = this.legs[i].boot;
+          shadow.position.set(boot.position.x,.003,boot.position.z);
+          shadow.rotation.y = foot.yaw;
+          const size = Math.max(.4,1-4*(foot.y-ANKLE));
+          shadow.scaling.set(.113*size,.196*size,1);
         }
+        this.armL.rotation.x = ease(this.armL.rotation.x, swing, blend);
+        this.upperArmR.rotation.x = ease(this.upperArmR.rotation.x, -swing, blend);
+        this.forearmR.rotation.x = ease(this.forearmR.rotation.x, -0.15 - 0.09 * this.strideSpeed, blend);
+        this.head.rotation.y = ease(this.head.rotation.y, gazeYaw, blend);
+        this.head.rotation.x = ease(this.head.rotation.x, this.state === "reach" ? 0.23 : 0, blend);
 
         if (this.state === "reach" && this.targetStation) {
           transferSignal(this, this.targetStation, 2.6 - this.stateTimer);
         }
+        this.operator?.sync();
       }
     }
 
     function lerpAngle(a, b, t) {
-      const diff = Math.atan2(Math.sin(b - a), Math.cos(b - a));
-      return a + diff * t;
+      return a + angleDelta(a, b) * t;
     }
 
     const agents = [
@@ -681,6 +820,62 @@
       new AutonomousAgent({ id: "emerald", name: "Emerald", role: "Risk Intel", color: "#10b981", homeStationId: "risk", speed: 1.35, spawn: new BABYLON.Vector3(0.8, 0, 1.0) }),
       new AutonomousAgent({ id: "amethyst", name: "Amethyst", role: "Predictive", color: "#a855f7", homeStationId: "scenario", speed: 1.40, spawn: new BABYLON.Vector3(-1.0, 0, 0.8) })
     ];
+
+    // Keep the procedural controls as the source of truth and as a loader fallback.
+    async function equip(agent) {
+      const controls = [...agent.root.getChildMeshes(), ...agent.legs.flatMap(leg => Object.values(leg))];
+      const bytes = OperatorRig.build(agent.colorHex);
+      const file = new File([bytes], "operator.glb", { type:"model/gltf-binary" });
+      const asset = await BABYLON.SceneLoader.LoadAssetContainerAsync("", file, scene, null, ".glb");
+      try {
+        asset.animationGroups.forEach(group => group.stop());
+        asset.meshes.forEach(mesh => {
+          mesh.isPickable = false;
+          mesh.alwaysSelectAsActiveMesh = true;
+        });
+        const joint = Object.fromEntries(asset.skeletons[0].bones.map(b => [b.name,b.getTransformNode()]));
+        const Q = BABYLON.Quaternion;
+        const rotate = (name,yaw,pitch) => {
+          const q = joint[name].rotationQuaternion ||= Q.Identity();
+          Q.RotationYawPitchRollToRef(yaw,pitch,0,q);
+          return q;
+        };
+        const sync = () => {
+          const p = agent.root.position;
+          joint.Hips.position.set(p.x,agent.pelvis.position.y,p.z);
+          const facing = rotate("Hips",agent.root.rotation.y,0);
+          rotate("Head",agent.head.rotation.y,agent.head.rotation.x);
+          joint.Visor.scaling.y = agent.visor.scaling.y;
+          rotate("LeftUpperArm",0,agent.armL.rotation.x);
+          rotate("LeftForearm",0,-0.15-0.09*agent.strideSpeed);
+          rotate("RightUpperArm",agent.shoulderR.rotation.y,agent.upperArmR.rotation.x);
+          rotate("RightForearm",0,agent.forearmR.rotation.x);
+          // The leg solver gives world directions. Convert to parent-local rotations.
+          agent.legs.forEach((leg,i) => {
+            const prefix = i ? "Right" : "Left";
+            const thigh = leg.thigh.rotationQuaternion.multiply(facing);
+            const shin = leg.shin.rotationQuaternion.multiply(facing);
+            const boot = Q.RotationYawPitchRoll(leg.boot.rotation.y,0,0);
+            joint[prefix+"Thigh"].rotationQuaternion = Q.Inverse(facing).multiply(thigh);
+            joint[prefix+"Shin"].rotationQuaternion = Q.Inverse(thigh).multiply(shin);
+            joint[prefix+"Foot"].rotationQuaternion = Q.Inverse(shin).multiply(boot);
+          });
+        };
+        sync();
+        asset.addAllToScene();
+        controls.forEach(mesh => { mesh.isVisible = false; });
+        agent.operator = { joint, sync };
+      } catch (error) {
+        asset.dispose();
+        throw error;
+      }
+    }
+    for (const agent of agents) {
+      equip(agent).catch(error => {
+        console.warn("Operator load failed",error);
+        logMsg(agent.name,"Using basic rig.");
+      });
+    }
 
     // Subscribe Agents to Simulated Event Bus
     eventBus.on(evt => {
@@ -736,6 +931,37 @@
     };
 
     const agentListEl = document.getElementById("agentList");
+    // Fade a foreground pedestal and billboard when they cross the line of sight.
+    scene.onBeforeRenderObservable.add(() => {
+      for (const station of stations) {
+        let blocked = false;
+        if (following) {
+          const p = following.root.position, eye = camera.position, st = station.root.position;
+          const dx = eye.x-p.x, dz = eye.z-p.z;
+          const x = st.x-p.x, z = st.z-p.z;
+          const t = (x*dx+z*dz)/(dx*dx+dz*dz);
+          blocked = t > 0 && t < 1 && Math.hypot(x-t*dx,z-t*dz) < 1;
+        }
+        station.screen.material.alpha = blocked ? .09 : .92;
+        station.screen.isPickable = !blocked;
+        station.base.visibility = blocked ? .1 : 1;
+      }
+    });
+    const rows = agents.map(a => {
+      const row = document.createElement("button");
+      row.className = "agent-row";
+      row.title = "Follow " + a.name;
+      row.innerHTML = `<span><span class="dot" style="background:${a.colorHex}"></span><b>${a.name}</b> (${a.role})</span><span></span>`;
+      row.onclick = () => {
+        if (following === a) return document.getElementById("overview").click();
+        const target = a.root.position.add(new BABYLON.Vector3(0,.96,0));
+        frameView(target, Math.PI/2 - a.root.rotation.y + .82, 1.28,
+          followRadius());
+        following = a;
+      };
+      agentListEl.appendChild(row);
+      return row;
+    });
     const perfPill = document.getElementById("perfPill");
     const frameTimes = [];
     let schedulerAcc = 0;
@@ -755,6 +981,13 @@
       }
 
       agents.forEach(a => a.update(dt, agents));
+      if (following) {
+        const p = following.root.position;
+        const target = camera.target;
+        const w = 1 - Math.exp(-10*dt);
+        target.x += (p.x-target.x)*w;
+        target.z += (p.z-target.z)*w;
+      }
       scene.render();
 
       frameTimes.push(engine.getDeltaTime());
@@ -766,13 +999,14 @@
         const sorted = [...frameTimes].sort((a, b) => a - b);
         const p95 = sorted[Math.floor(sorted.length * 0.95)] || 0;
         perfPill.textContent = `FPS: ${engine.getFps().toFixed(0)} | p95: ${p95.toFixed(1)}ms | Meshes: ${scene.getActiveMeshes().length}`;
-        agentListEl.innerHTML = agents.map(a => {
+        agents.forEach((a,i) => {
           const station = a.targetStation || a.pendingStation;
           const state = a.pendingStation && a.state === "idle" ? "waiting" : a.state;
           const action = state === "reach" && station.transfer !== "ready" ? station.transfer : state;
           const status = station ? `${action} → ${station.label}` : state;
-          return `<div class="agent-row"><span><span class="dot" style="background:${a.colorHex}"></span><b>${a.name}</b> (${a.role})</span><span>${status}</span></div>`;
-        }).join("");
+          rows[i].lastElementChild.textContent = status;
+          rows[i].setAttribute("aria-pressed", String(following === a));
+        });
       }
     });
 
@@ -780,7 +1014,8 @@
       engine.resize();
       const nextRadius = overviewRadius();
       camera.upperRadiusLimit = Math.max(16, nextRadius);
-      if (Math.abs(camera.radius - fittedRadius) < 0.01) camera.radius = nextRadius;
+      if (following) camera.radius = followRadius();
+      else if (Math.abs(camera.radius - fittedRadius) < 0.01) camera.radius = nextRadius;
       fittedRadius = nextRadius;
     });
     logMsg("System", "Oracle X Living Desk initialized (Simulation Mode).");

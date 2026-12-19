@@ -1,5 +1,20 @@
 # Living Desk simulation update
 
+## Operator rig and follow camera
+
+- Select an agent in the roster to follow it. Select it again or choose Overview to return. Foreground charts fade during follow mode. Select Rig Lab to inspect the built-in operator and its Idle and Walk clips.
+- All four agents use a generated 16-joint GLB with hard panels, a blinking visor and matching signal colors. Live movement drives the skeleton directly. Basic controls remain visible if the GLB loader fails. Loading another file is still a separate inspection feature.
+- The standalone walk clip cycles in place. The desk uses the foot planner and the station arm solver instead. Flat ground only.
+- Run `node --test tests/*.test.cjs rig-lab/tests/rig-lab.test.cjs`. The operator tests check the bind pose, mesh data, animation loops and foot contact at sampled keys.
+- Checked dashboard layouts in Chromium at 360 × 740, 390 × 844, 430 × 932, 844 × 390 and 1366 × 768. Tested the operator in Rig Lab at 390 × 844, 844 × 390 and 1366 × 768. Physical iPhone Safari remains unverified.
+
+## Walking and turns
+
+- Each procedural agent now has two articulated legs. A planted ankle stays at a fixed position in the room while the other foot moves. The swing duration adjusts as the supporting leg extends. The knees flex toward the agent's heading.
+- Agents accelerate, brake near the terminal, turn before walking and look toward the turn. Arm swing follows the stance. The existing wrist solver takes over for the transfer.
+- Run `node --test tests/*.test.cjs` from the repository root. All 11 tests passed. Fixed-step Chromium simulations at 20, 30 and 60 Hz ran 284 alerts each. Across 6,102 completed steps the measured horizontal drift between successive planted samples was zero. These are simulated step rates, not measured phone performance.
+- These changes apply to the built-in rig on flat ground. Imported character retargeting, terrain adaptation and physical iPhone testing remain open.
+
 ## Station controls
 
 Tap a chart to see its station up close. Select Overview to return to the room. Sim Risk Alert sends Emerald to Risk Shield. Sim Momentum sends Ruby to Momentum.
