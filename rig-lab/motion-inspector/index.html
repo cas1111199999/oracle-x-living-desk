@@ -1,0 +1,1114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Oracle X — Motion Inspector</title>
+  <style>
+    :root {
+      --bg: #05080f;
+      --panel: rgba(9, 15, 28, 0.92);
+      --border: rgba(56, 189, 248, 0.28);
+      --cyan: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); }
+
+    body {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+      grid-template-areas: "hud" "notice" "view" "camera" "panel";
+      gap: 6px;
+      padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+        max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    }
+
+    /* Top HUD */
+    .hud-top {
+      grid-area: hud;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .pill {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 5px 9px;
+      border-radius: 8px;
+      font-size: 11px;
+      line-height: 1.25;
+      white-space: nowrap;
+    }
+    .pill-title { color: var(--cyan); font-weight: 700; letter-spacing: 0.5px; }
+    .btn {
+      background: rgba(15, 23, 42, 0.94);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      min-height: 36px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      user-select: none;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-primary { border-color: rgba(56, 189, 248, 0.72); color: #7dd3fc; }
+    .btn-green { border-color: rgba(16, 185, 129, 0.65); color: #6ee7b7; }
+    .btn-amber { border-color: rgba(245, 158, 11, 0.65); color: #fcd34d; }
+    .btn.active { background: rgba(56, 189, 248, 0.22); border-color: var(--cyan); color: #fff; }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    input[type="file"] { display: none; }
+
+    /* Status Banner */
+    .banner {
+      grid-area: notice;
+      justify-self: center;
+      width: min(100%, 560px);
+      overflow-wrap: anywhere;
+      max-height: 14vh;
+      overflow: auto;
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      line-height: 1.35;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .banner.show { display: flex; }
+    .banner.error { background: rgba(76, 5, 25, 0.95); border: 1px solid var(--red); color: #fecdd3; }
+    .banner.info { background: rgba(8, 47, 73, 0.95); border: 1px solid var(--cyan); color: #e0f2fe; }
+    .banner button { background: transparent; border: none; color: inherit; font-weight: 700; cursor: pointer; padding: 2px 6px; font-size: 14px; }
+
+    /* 3D Stage & Non-blocking Overlays */
+    .stage {
+      grid-area: view;
+      position: relative;
+      min-width: 0;
+      min-height: 0;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid rgba(56, 189, 248, 0.16);
+      background: #060a14;
+    }
+    #renderCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      outline: none;
+      touch-action: none;
+    }
+    .stage-hud {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 6px;
+      pointer-events: none;
+    }
+    .overlay-card {
+      background: rgba(5, 8, 15, 0.78);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      backdrop-filter: blur(6px);
+      border-radius: 8px;
+      padding: 6px 8px;
+      font-size: 11px;
+      line-height: 1.35;
+      max-width: 58%;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .overlay-title {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: var(--cyan);
+      font-weight: 700;
+      margin-bottom: 3px;
+    }
+    .foot-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+    }
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 5px;
+      vertical-align: middle;
+    }
+    .dot-contact { background: var(--green); box-shadow: 0 0 6px var(--green); }
+    .dot-lifted { background: var(--cyan); }
+    .dot-unavailable { background: var(--amber); }
+    .foot-note {
+      margin-top: 3px;
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .foot-note.warn { color: #fcd34d; }
+
+    /* Camera Presets */
+    .cam-bar {
+      grid-area: camera;
+      display: flex;
+      justify-content: center;
+      gap: 6px;
+    }
+    .cam-btn { min-width: 66px; font-size: 11px; }
+
+    /* Controls Panel */
+    .panel {
+      grid-area: panel;
+      width: 100%;
+      min-width: 0;
+      min-height: 0;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(5, 8, 15, 0.55);
+      font-size: 11px;
+      color: var(--cyan);
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+    }
+    .panel-body {
+      padding: 9px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 31vh;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    .panel.collapsed .panel-body { display: none; }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .field { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+    .field label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    select, input[type="range"] {
+      width: 100%;
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 8px;
+      font-size: 12px;
+      min-height: 36px;
+    }
+    input[type="range"] { padding: 0; min-height: 28px; accent-color: var(--cyan); }
+
+    .transport {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .scrub-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .readout-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .metric {
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 7px;
+      padding: 5px 7px;
+    }
+    .metric .k { font-size: 9px; text-transform: uppercase; color: var(--muted); letter-spacing: 0.5px; }
+    .metric .v { font-size: 12px; font-weight: 700; margin-top: 2px; }
+
+    .unavailable-box {
+      display: none;
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fcd34d;
+      border-radius: 8px;
+      padding: 6px 8px;
+      font-size: 11px;
+      line-height: 1.35;
+    }
+    .unavailable-box.show { display: block; }
+
+    #fallback2d {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 99;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+      flex-direction: column;
+      gap: 12px;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+    }
+
+    @media (pointer: coarse), (max-width: 720px) {
+      .btn { min-height: 40px; padding: 6px 8px; font-size: 12px; }
+      .panel-body { max-height: 30vh; }
+    }
+    @media (max-width: 600px) {
+      .hud-top .row { width: 100%; justify-content: space-between; }
+      .hud-top .btn { flex: 1; padding: 5px 6px; }
+      .pill { font-size: 10px; padding: 4px 7px; }
+      .overlay-card { max-width: 64%; padding: 5px 7px; font-size: 10px; }
+    }
+    @media (min-width: 960px), (orientation: landscape) and (max-height: 560px) {
+      body {
+        grid-template-columns: minmax(0, 1fr) clamp(310px, 41vw, 410px);
+        grid-template-rows: auto auto minmax(0, 1fr) auto;
+        grid-template-areas: "hud hud" "view notice" "view panel" "camera panel";
+      }
+      .hud-top .row { width: auto; }
+      .panel { align-self: start; max-height: 100%; }
+      .panel-body { max-height: none; min-height: 0; }
+      body:has(.panel.collapsed) {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr) auto auto;
+        grid-template-areas: "hud" "view" "camera" "panel";
+      }
+      body:has(.panel.collapsed) .banner { grid-area: view; align-self: start; z-index: 5; }
+    }
+    @media (max-height: 560px) {
+      .btn { min-height: 34px; padding: 4px 8px; font-size: 11px; }
+      select { min-height: 32px; padding: 4px 6px; font-size: 11px; }
+      .panel-body { padding: 6px 8px; gap: 6px; }
+      .metric { padding: 4px 6px; }
+      .metric .v { font-size: 11px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="fallback2d">
+    <h2>Motion Inspector · 3D Unavailable</h2>
+    <p>WebGL or the pinned Babylon.js scripts could not initialize. Check your connection and WebGL support.</p>
+    <button class="btn btn-primary" type="button" onclick="location.reload()">Retry</button>
+  </div>
+
+  <div class="hud-top">
+    <div class="row">
+      <div class="pill pill-title">MOTION INSPECTOR · 30 FPS</div>
+      <div class="pill mono" id="assetPill">Sample Rig</div>
+    </div>
+    <div class="row">
+      <label class="btn btn-primary" for="glbInput">Open GLB</label>
+      <input type="file" id="glbInput" accept=".glb,model/gltf-binary" />
+      <button class="btn btn-green" id="btnLoadSample" type="button">Sample</button>
+      <button class="btn btn-amber" id="btnLoadOperator" type="button" style="display:none;">Operator</button>
+    </div>
+  </div>
+
+  <div class="banner" id="statusBanner" role="status" aria-live="polite">
+    <span id="statusText"></span>
+    <button type="button" id="btnDismissBanner" aria-label="Dismiss message">×</button>
+  </div>
+
+  <div class="stage">
+    <canvas id="renderCanvas" aria-label="Motion Inspector 3D Viewport"></canvas>
+    <div class="stage-hud">
+      <div class="overlay-card" aria-label="Timeline Overlay">
+        <div class="overlay-title">Playback</div>
+        <div class="mono" id="hudFrame">Frame -- / --</div>
+        <div class="mono" id="hudTime">0.00s / 0.00s</div>
+      </div>
+      <div class="overlay-card" aria-label="Foot Contact Overlay">
+        <div class="overlay-title">Foot Contact</div>
+        <div class="foot-row">
+          <span><span class="dot dot-unavailable" id="leftDot"></span>LeftFoot</span>
+          <span class="mono" id="leftFootState">Unavailable</span>
+        </div>
+        <div class="foot-row">
+          <span><span class="dot dot-unavailable" id="rightDot"></span>RightFoot</span>
+          <span class="mono" id="rightFootState">Unavailable</span>
+        </div>
+        <div class="foot-note warn" id="footSummary">Checking foot nodes...</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="cam-bar" aria-label="Camera Views">
+    <button class="btn cam-btn" id="camFront" data-view="front" type="button">Front</button>
+    <button class="btn cam-btn" id="camSide" data-view="side" type="button">Side</button>
+    <button class="btn cam-btn active" id="camThreeQuarter" data-view="three-quarter" type="button">3/4</button>
+  </div>
+
+  <div class="panel" id="controlPanel">
+    <div class="panel-header">
+      <span>Motion Controls</span>
+      <button class="btn" id="btnTogglePanel" type="button" style="min-height:28px;padding:3px 8px;font-size:11px;">Hide</button>
+    </div>
+
+    <div class="panel-body">
+      <div class="unavailable-box" id="clipUnavailableBox">
+        No animation clips found in this GLB. Playback, scrubbing, and frame stepping are unavailable.
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="clipSelect">Clip</label>
+          <select id="clipSelect"><option value="">No clips</option></select>
+        </div>
+        <div class="field">
+          <label for="speedSelect">Speed</label>
+          <select id="speedSelect">
+            <option value="0.25">0.25×</option>
+            <option value="0.5">0.5×</option>
+            <option value="1" selected>1.0×</option>
+            <option value="1.5">1.5×</option>
+            <option value="2">2.0×</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="transport">
+        <button class="btn" id="btnStepBack" type="button" disabled title="Step back 1 frame at 30 fps">-1f</button>
+        <button class="btn btn-primary" id="btnPlayPause" type="button" disabled>Play</button>
+        <button class="btn" id="btnStepForward" type="button" disabled title="Step forward 1 frame at 30 fps">+1f</button>
+        <button class="btn active" id="btnLoop" type="button" disabled>Loop</button>
+      </div>
+
+      <div class="scrub-wrap">
+        <input type="range" id="scrubSlider" min="0" max="1000" value="0" disabled aria-label="Timeline scrub" />
+      </div>
+
+      <div class="readout-grid">
+        <div class="metric">
+          <div class="k">Frame (30 fps)</div>
+          <div class="v mono" id="metricFrame">--</div>
+        </div>
+        <div class="metric">
+          <div class="k">Time</div>
+          <div class="v mono" id="metricTime">--</div>
+        </div>
+        <div class="metric">
+          <div class="k">Duration</div>
+          <div class="v mono" id="metricDuration">--</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Matching pinned Babylon.js + glTF loader versions from Rig Lab -->
+  <script src="https://cdn.jsdelivr.net/npm/babylonjs@7.30.0/babylon.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/babylonjs-loaders@7.30.0/babylonjs.loaders.min.js"></script>
+  <script src="../rig-lab-core.js"></script>
+  <script src="./motion-inspector-core.js"></script>
+  <script src="../../operator-rig.js"></script>
+  <script>
+  (() => {
+    "use strict";
+
+    const RigCore = window.RigLabCore;
+    const MotionCore = window.MotionInspectorCore;
+    const canvas = document.getElementById("renderCanvas");
+
+    if (!window.BABYLON || !BABYLON.Engine.isSupported() || !BABYLON.GLTFFileLoader || !RigCore || !MotionCore) {
+      document.getElementById("fallback2d").style.display = "flex";
+      return;
+    }
+
+    // =========================================================================
+    // 1. SINGLETON ENGINE, RIGHT-HANDED SCENE, LIGHTING & GROUND GRID
+    // =========================================================================
+    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    const engine = new BABYLON.Engine(canvas, true, {
+      preserveDrawingBuffer: false,
+      stencil: false,
+      powerPreference: "high-performance"
+    });
+    const dpr = window.devicePixelRatio || 1;
+    engine.setHardwareScalingLevel(1 / Math.min(dpr, isMobile ? 1.5 : 2.0));
+
+    const scene = new BABYLON.Scene(engine);
+    scene.useRightHandedSystem = true;
+    scene.clearColor = new BABYLON.Color4(0.024, 0.036, 0.068, 1);
+
+    const initialPreset = MotionCore.getCameraPreset("three-quarter");
+    const camera = new BABYLON.ArcRotateCamera(
+      "motionCam",
+      initialPreset.alpha,
+      initialPreset.beta,
+      4.2,
+      new BABYLON.Vector3(0, 0.85, 0),
+      scene
+    );
+    camera.attachControl(canvas, true);
+    camera.minZ = 0.05;
+    camera.lowerBetaLimit = 0.15;
+    camera.upperBetaLimit = Math.PI / 2 - 0.02;
+    camera.lowerRadiusLimit = 0.5;
+    camera.upperRadiusLimit = 25;
+    camera.wheelPrecision = 40;
+    camera.inputs.attached.pointers.multiTouchPanAndZoom = true;
+    camera.inputs.attached.pointers.useNaturalPinchZoom = true;
+
+    const hemi = new BABYLON.HemisphericLight("fill", new BABYLON.Vector3(0, 1, 0), scene);
+    hemi.intensity = 0.75;
+    hemi.groundColor = new BABYLON.Color3(0.06, 0.09, 0.15);
+
+    const keyLight = new BABYLON.DirectionalLight("key", new BABYLON.Vector3(-0.5, -1, -0.6), scene);
+    keyLight.intensity = 1.05;
+    keyLight.diffuse = new BABYLON.Color3(0.92, 0.96, 1.0);
+
+    const rimLight = new BABYLON.DirectionalLight("rim", new BABYLON.Vector3(0.6, -0.4, 0.8), scene);
+    rimLight.intensity = 0.45;
+    rimLight.diffuse = new BABYLON.Color3(0.35, 0.78, 1.0);
+
+    // Subtle ground floor + crisp 0.5m / 1.0m ground grid at y = 0
+    const ground = BABYLON.MeshBuilder.CreateGround("groundFloor", { width: 8, height: 8 }, scene);
+    ground.position.y = -0.002;
+    ground.isPickable = false;
+    const groundMat = new BABYLON.StandardMaterial("groundMat", scene);
+    groundMat.diffuseColor = new BABYLON.Color3(0.04, 0.06, 0.1);
+    groundMat.specularColor = new BABYLON.Color3(0.06, 0.12, 0.2);
+    ground.material = groundMat;
+
+    const minorLines = [];
+    const majorLines = [];
+    for (let i = -8; i <= 8; i++) {
+      const coord = i * 0.5;
+      const target = i % 2 === 0 ? majorLines : minorLines;
+      target.push([new BABYLON.Vector3(coord, 0.001, -4), new BABYLON.Vector3(coord, 0.001, 4)]);
+      target.push([new BABYLON.Vector3(-4, 0.001, coord), new BABYLON.Vector3(4, 0.001, coord)]);
+    }
+    const minorGrid = BABYLON.MeshBuilder.CreateLineSystem("gridMinor", { lines: minorLines }, scene);
+    minorGrid.color = new BABYLON.Color3(0.11, 0.22, 0.34);
+    minorGrid.isPickable = false;
+
+    const majorGrid = BABYLON.MeshBuilder.CreateLineSystem("gridMajor", { lines: majorLines }, scene);
+    majorGrid.color = new BABYLON.Color3(0.22, 0.48, 0.72);
+    majorGrid.isPickable = false;
+
+    // 3D foot contact ground markers (shown only when LeftFoot / RightFoot exist)
+    function createFootMarker(name) {
+      const ring = BABYLON.MeshBuilder.CreateTorus(
+        name,
+        { diameter: 0.26, thickness: 0.025, tessellation: 32 },
+        scene
+      );
+      ring.position.y = 0.008;
+      ring.isPickable = false;
+      ring.isVisible = false;
+      const mat = new BABYLON.StandardMaterial(`${name}_mat`, scene);
+      mat.disableLighting = true;
+      mat.emissiveColor = new BABYLON.Color3(0.06, 0.73, 0.5);
+      ring.material = mat;
+      return { ring, mat };
+    }
+    const footMarkers = {
+      LeftFoot: createFootMarker("leftFootContactMarker"),
+      RightFoot: createFootMarker("rightFootContactMarker")
+    };
+
+    // =========================================================================
+    // 2. SESSION STATE & DOM HOOKS
+    // =========================================================================
+    const session = new RigCore.RigSessionManager();
+    const state = {
+      bounds: null,
+      lastFit: { center: { x: 0, y: 0.85, z: 0 }, radius: 4.2, lowerRadiusLimit: 0.5, upperRadiusLimit: 25 },
+      cameraView: "three-quarter",
+      groups: [],
+      clips: [],
+      activeIndex: -1,
+      playing: false,
+      loop: true,
+      speed: 1.0,
+      scrubbing: false,
+      currentTimeSeconds: 0,
+      durationSeconds: 0,
+      footNodes: { LeftFoot: null, RightFoot: null },
+      soleOffsetMeters: 0,
+      footContact: MotionCore.evaluateFootContact({})
+    };
+
+    const el = {
+      assetPill: document.getElementById("assetPill"),
+      glbInput: document.getElementById("glbInput"),
+      btnLoadSample: document.getElementById("btnLoadSample"),
+      btnLoadOperator: document.getElementById("btnLoadOperator"),
+      statusBanner: document.getElementById("statusBanner"),
+      statusText: document.getElementById("statusText"),
+      btnDismissBanner: document.getElementById("btnDismissBanner"),
+      panel: document.getElementById("controlPanel"),
+      btnTogglePanel: document.getElementById("btnTogglePanel"),
+      clipUnavailableBox: document.getElementById("clipUnavailableBox"),
+      clipSelect: document.getElementById("clipSelect"),
+      speedSelect: document.getElementById("speedSelect"),
+      btnStepBack: document.getElementById("btnStepBack"),
+      btnPlayPause: document.getElementById("btnPlayPause"),
+      btnStepForward: document.getElementById("btnStepForward"),
+      btnLoop: document.getElementById("btnLoop"),
+      scrubSlider: document.getElementById("scrubSlider"),
+      hudFrame: document.getElementById("hudFrame"),
+      hudTime: document.getElementById("hudTime"),
+      metricFrame: document.getElementById("metricFrame"),
+      metricTime: document.getElementById("metricTime"),
+      metricDuration: document.getElementById("metricDuration"),
+      leftDot: document.getElementById("leftDot"),
+      rightDot: document.getElementById("rightDot"),
+      leftFootState: document.getElementById("leftFootState"),
+      rightFootState: document.getElementById("rightFootState"),
+      footSummary: document.getElementById("footSummary")
+    };
+
+    if (window.OperatorRig && typeof window.OperatorRig.build === "function") {
+      el.btnLoadOperator.style.display = "inline-flex";
+    }
+
+    let bannerTimer;
+    function showBanner(message, type) {
+      clearTimeout(bannerTimer);
+      if (type === "info") {
+        bannerTimer = setTimeout(() => el.statusBanner.classList.remove("show"), 3200);
+      }
+      el.statusText.textContent = message;
+      el.statusBanner.className = `banner show ${type || "info"}`;
+    }
+    el.btnDismissBanner.onclick = () => el.statusBanner.classList.remove("show");
+
+    el.btnTogglePanel.onclick = () => {
+      const collapsed = el.panel.classList.toggle("collapsed");
+      el.btnTogglePanel.textContent = collapsed ? "Show" : "Hide";
+    };
+
+    // =========================================================================
+    // 3. CAMERA PRESETS & FRAMING
+    // =========================================================================
+    const camButtons = Array.from(document.querySelectorAll(".cam-btn"));
+
+    function applyCameraView(viewName) {
+      const preset = MotionCore.getCameraPreset(viewName);
+      state.cameraView = preset.name;
+      const fit = state.lastFit;
+      camera.inertialAlphaOffset = camera.inertialBetaOffset = camera.inertialRadiusOffset = 0;
+      camera.inertialPanningX = camera.inertialPanningY = 0;
+      camera.setTarget(new BABYLON.Vector3(fit.center.x, fit.center.y, fit.center.z));
+      camera.alpha = preset.alpha;
+      camera.beta = preset.beta;
+      camera.radius = fit.radius;
+      camera.lowerRadiusLimit = fit.lowerRadiusLimit;
+      camera.upperRadiusLimit = fit.upperRadiusLimit;
+      camButtons.forEach((btn) => btn.classList.toggle("active", btn.dataset.view === preset.name));
+    }
+
+    camButtons.forEach((btn) => {
+      btn.onclick = () => applyCameraView(btn.dataset.view);
+    });
+
+    function computeVisibleBounds(meshes) {
+      let min = new BABYLON.Vector3(Infinity, Infinity, Infinity);
+      let max = new BABYLON.Vector3(-Infinity, -Infinity, -Infinity);
+      let found = false;
+
+      meshes.forEach((m) => {
+        if (!m || m.getTotalVertices() === 0 || !m.isVisible) return;
+        m.computeWorldMatrix(true);
+        m.refreshBoundingInfo(true);
+        const bb = m.getBoundingInfo().boundingBox;
+        min = BABYLON.Vector3.Minimize(min, bb.minimumWorld);
+        max = BABYLON.Vector3.Maximize(max, bb.maximumWorld);
+        found = true;
+      });
+
+      if (!found || ![min.x, min.y, min.z, max.x, max.y, max.z].every(Number.isFinite)) {
+        throw new Error("The file contains no measurable geometry.");
+      }
+      return { min, max };
+    }
+
+    function prepareModel(container) {
+      // Stop any auto-playing groups before measuring rest pose bounds
+      container.animationGroups.forEach((g) => {
+        try { g.stop(); } catch (_e) {}
+      });
+      let bounds = computeVisibleBounds(container.meshes);
+      const rootNode = container.meshes[0];
+      if (rootNode && Number.isFinite(bounds.min.y)) {
+        rootNode.position.y -= bounds.min.y;
+        bounds = computeVisibleBounds(container.meshes);
+      }
+      return bounds;
+    }
+
+    function fitModelToView(bounds, resetView) {
+      const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+      const fit = RigCore.computeCameraFit(bounds.min, bounds.max, camera.fov, aspect);
+      const zoomRatio = camera.radius / Math.max(0.001, state.lastFit.radius);
+      state.lastFit = fit;
+      if (resetView) {
+        applyCameraView(state.cameraView);
+      } else {
+        camera.lowerRadiusLimit = fit.lowerRadiusLimit;
+        camera.upperRadiusLimit = fit.upperRadiusLimit;
+        camera.radius = fit.radius * zoomRatio;
+      }
+    }
+
+    // =========================================================================
+    // 4. FOOT NODE DETECTION & CONTACT OVERLAY
+    // =========================================================================
+    function findFootNode(container, targetName) {
+      if (!container) return null;
+      const tf = (container.transformNodes || []).find((n) => n && n.name === targetName);
+      if (tf) return { kind: "node", ref: tf };
+      for (const sk of container.skeletons || []) {
+        const bone = (sk.bones || []).find((b) => b && b.name === targetName);
+        if (bone) {
+          const linked = typeof bone.getTransformNode === "function" ? bone.getTransformNode() : null;
+          return linked ? { kind: "node", ref: linked } : { kind: "bone", ref: bone };
+        }
+      }
+      const mesh = (container.meshes || []).find((m) => m && m.name === targetName);
+      if (mesh) return { kind: "node", ref: mesh };
+      return null;
+    }
+
+    function readNodeWorldPos(entry) {
+      if (!entry || !entry.ref) return null;
+      try {
+        if (entry.kind === "node") {
+          entry.ref.computeWorldMatrix(true);
+          const p = entry.ref.getAbsolutePosition();
+          return p ? { x: p.x, y: p.y, z: p.z } : null;
+        }
+        const mesh = session.activeContainer && session.activeContainer.meshes[0];
+        const p = entry.ref.getAbsolutePosition(mesh);
+        return p ? { x: p.x, y: p.y, z: p.z } : null;
+      } catch (_err) {
+        return null;
+      }
+    }
+
+    function detectFootRig(container) {
+      state.footNodes = {
+        LeftFoot: findFootNode(container, "LeftFoot"),
+        RightFoot: findFootNode(container, "RightFoot")
+      };
+      const leftRest = readNodeWorldPos(state.footNodes.LeftFoot);
+      const rightRest = readNodeWorldPos(state.footNodes.RightFoot);
+      state.soleOffsetMeters = MotionCore.calibrateSoleOffset(
+        leftRest ? leftRest.y : null,
+        rightRest ? rightRest.y : null
+      );
+      updateFootContactOverlay();
+    }
+
+    function updateFootMarker(marker, foot) {
+      if (!foot.available || !foot.position) {
+        marker.ring.isVisible = false;
+        return;
+      }
+      marker.ring.isVisible = true;
+      marker.ring.position.set(foot.position.x, 0.008, foot.position.z);
+      if (foot.inContact) {
+        marker.mat.emissiveColor.set(0.06, 0.73, 0.5);
+        marker.ring.scaling.set(1.0, 1.0, 1.0);
+      } else {
+        marker.mat.emissiveColor.set(0.22, 0.74, 0.97);
+        const s = Math.max(0.55, 1 - foot.clearanceMeters * 2.5);
+        marker.ring.scaling.set(s, 1.0, s);
+      }
+    }
+
+    function applyFootRowUi(dotEl, textEl, foot) {
+      dotEl.className = `dot dot-${foot.status}`;
+      if (!foot.available) {
+        textEl.textContent = "Unavailable";
+      } else {
+        textEl.textContent = `${foot.label} (${foot.clearanceMeters.toFixed(3)}m)`;
+      }
+    }
+
+    function updateFootContactOverlay() {
+      const samples = {
+        LeftFoot: readNodeWorldPos(state.footNodes.LeftFoot),
+        RightFoot: readNodeWorldPos(state.footNodes.RightFoot)
+      };
+      const contact = MotionCore.evaluateFootContact(samples, {
+        soleOffsetMeters: state.soleOffsetMeters
+      });
+      state.footContact = contact;
+
+      applyFootRowUi(el.leftDot, el.leftFootState, contact.left);
+      applyFootRowUi(el.rightDot, el.rightFootState, contact.right);
+      el.footSummary.textContent = contact.summary;
+      el.footSummary.className = `foot-note${contact.complete ? "" : " warn"}`;
+
+      updateFootMarker(footMarkers.LeftFoot, contact.left);
+      updateFootMarker(footMarkers.RightFoot, contact.right);
+    }
+
+    // =========================================================================
+    // 5. TIMELINE, 30 FPS FRAME STEPPING & PLAYBACK
+    // =========================================================================
+    function getGroupFps(group) {
+      const ta = group && group.targetedAnimations && group.targetedAnimations[0];
+      return (ta && ta.animation && ta.animation.framePerSecond) || 60;
+    }
+
+    function getGroupDuration(group) {
+      if (!group) return 0;
+      const fps = getGroupFps(group);
+      return Math.max(0, (group.to - group.from) / fps);
+    }
+
+    function stopAllGroups() {
+      state.groups.forEach((g) => {
+        try { g.stop(); } catch (_e) {}
+      });
+      state.playing = false;
+    }
+
+    function renderTimelineUi(timeline) {
+      if (!timeline.available) {
+        el.hudFrame.textContent = "Frame -- / --";
+        el.hudTime.textContent = "No clip";
+        el.metricFrame.textContent = "Unavailable";
+        el.metricTime.textContent = "--";
+        el.metricDuration.textContent = "--";
+        el.scrubSlider.value = "0";
+        el.btnStepBack.disabled = true;
+        el.btnStepForward.disabled = true;
+        el.btnPlayPause.disabled = true;
+        el.btnLoop.disabled = true;
+        el.scrubSlider.disabled = true;
+        return;
+      }
+
+      const frameLabel = `${timeline.frame} / ${timeline.totalFrames}`;
+      el.hudFrame.textContent = `Frame ${frameLabel}`;
+      el.hudTime.textContent = `${timeline.timeSeconds.toFixed(2)}s / ${timeline.durationSeconds.toFixed(2)}s`;
+      el.metricFrame.textContent = frameLabel;
+      el.metricTime.textContent = `${timeline.timeSeconds.toFixed(2)}s`;
+      el.metricDuration.textContent = `${timeline.durationSeconds.toFixed(2)}s`;
+      if (!state.scrubbing) {
+        el.scrubSlider.value = String(Math.round(timeline.normalized * 1000));
+      }
+      el.btnStepBack.disabled = timeline.atStart;
+      el.btnStepForward.disabled = timeline.atEnd;
+      el.btnPlayPause.disabled = false;
+      el.btnLoop.disabled = false;
+      el.scrubSlider.disabled = false;
+    }
+
+    function applyPoseAtTime(timeSeconds) {
+      const group = state.groups[state.activeIndex];
+      if (!group) return;
+      const timeline = MotionCore.createTimelineState(timeSeconds, state.durationSeconds, MotionCore.REVIEW_FPS);
+      state.currentTimeSeconds = timeline.timeSeconds;
+      const targetGroupFrame = MotionCore.timeToGroupFrame(
+        timeline.timeSeconds,
+        state.durationSeconds,
+        group.from,
+        group.to
+      );
+      if (!group.isStarted) {
+        group.start(state.loop, state.speed, group.from, group.to, false);
+        if (!state.playing) group.pause();
+      }
+      group.goToFrame(targetGroupFrame);
+      renderTimelineUi(timeline);
+    }
+
+    function selectClip(index, autoPlay) {
+      stopAllGroups();
+      state.activeIndex = index;
+      state.scrubbing = false;
+      el.btnPlayPause.textContent = "Play";
+
+      const group = state.groups[index];
+      if (!group) {
+        state.durationSeconds = 0;
+        state.currentTimeSeconds = 0;
+        renderTimelineUi(MotionCore.createTimelineState(0, 0, MotionCore.REVIEW_FPS));
+        return;
+      }
+
+      state.durationSeconds = getGroupDuration(group);
+      state.currentTimeSeconds = 0;
+      el.clipSelect.value = String(index);
+
+      group.start(state.loop, state.speed, group.from, group.to, false);
+      group.goToFrame(group.from);
+      if (autoPlay && state.durationSeconds > 0) {
+        state.playing = true;
+        el.btnPlayPause.textContent = "Pause";
+      } else {
+        group.pause();
+        state.playing = false;
+        el.btnPlayPause.textContent = "Play";
+      }
+      renderTimelineUi(MotionCore.createTimelineState(0, state.durationSeconds, MotionCore.REVIEW_FPS));
+    }
+
+    function syncPlaybackTimeline() {
+      const group = state.groups[state.activeIndex];
+      if (!group || state.durationSeconds <= 0) return;
+      if (state.playing && !group.isStarted) {
+        state.playing = false;
+        el.btnPlayPause.textContent = "Play";
+        state.currentTimeSeconds = state.durationSeconds;
+        renderTimelineUi(MotionCore.createTimelineState(state.durationSeconds, state.durationSeconds, MotionCore.REVIEW_FPS));
+        return;
+      }
+      const anim = group.animatables && group.animatables[0];
+      const masterFrame = anim ? anim.masterFrame : group.from;
+      const timeSec = MotionCore.groupFrameToTime(masterFrame, state.durationSeconds, group.from, group.to);
+      state.currentTimeSeconds = timeSec;
+      renderTimelineUi(MotionCore.createTimelineState(timeSec, state.durationSeconds, MotionCore.REVIEW_FPS));
+    }
+
+    function stepByFrames(delta) {
+      const group = state.groups[state.activeIndex];
+      if (!group || state.durationSeconds <= 0) return;
+      if (state.playing) {
+        group.pause();
+        state.playing = false;
+        el.btnPlayPause.textContent = "Play";
+      }
+      const next = MotionCore.stepFrame(state.currentTimeSeconds, delta, state.durationSeconds, MotionCore.REVIEW_FPS);
+      state.currentTimeSeconds = next.timeSeconds;
+      const targetGroupFrame = MotionCore.timeToGroupFrame(
+        next.timeSeconds,
+        state.durationSeconds,
+        group.from,
+        group.to
+      );
+      if (!group.isStarted) {
+        group.start(state.loop, state.speed, group.from, group.to, false);
+        group.pause();
+      }
+      group.goToFrame(targetGroupFrame);
+      renderTimelineUi(next);
+    }
+
+    el.clipSelect.onchange = () => selectClip(Number(el.clipSelect.value), true);
+    el.speedSelect.onchange = () => {
+      state.speed = Number(el.speedSelect.value) || 1;
+      const group = state.groups[state.activeIndex];
+      if (group) group.speedRatio = state.speed;
+    };
+    el.btnStepBack.onclick = () => stepByFrames(-1);
+    el.btnStepForward.onclick = () => stepByFrames(1);
+
+    el.btnPlayPause.onclick = () => {
+      const group = state.groups[state.activeIndex];
+      if (!group || state.durationSeconds <= 0) return;
+      if (state.playing) {
+        group.pause();
+        state.playing = false;
+        el.btnPlayPause.textContent = "Play";
+      } else {
+        const currentTimeline = MotionCore.createTimelineState(
+          state.currentTimeSeconds,
+          state.durationSeconds,
+          MotionCore.REVIEW_FPS
+        );
+        if (!group.isStarted || (!state.loop && currentTimeline.atEnd)) {
+          group.start(state.loop, state.speed, group.from, group.to, false);
+          group.goToFrame(group.from);
+          state.currentTimeSeconds = 0;
+        } else {
+          group.play(state.loop);
+          group.speedRatio = state.speed;
+        }
+        state.playing = true;
+        el.btnPlayPause.textContent = "Pause";
+      }
+    };
+
+    el.btnLoop.onclick = () => {
+      state.loop = !state.loop;
+      el.btnLoop.classList.toggle("active", state.loop);
+      el.btnLoop.textContent = state.loop ? "Loop" : "Once";
+      const group = state.groups[state.activeIndex];
+      if (group) group.loopAnimation = state.loop;
+    };
+
+    el.scrubSlider.addEventListener("pointerdown", () => {
+      state.scrubbing = true;
+      const group = state.groups[state.activeIndex];
+      if (group && state.playing) {
+        group.pause();
+        state.playing = false;
+        el.btnPlayPause.textContent = "Play";
+      }
+    });
+    for (const evtName of ["pointerup", "pointercancel", "lostpointercapture", "blur"]) {
+      el.scrubSlider.addEventListener(evtName, () => { state.scrubbing = false; });
+    }
+    el.scrubSlider.addEventListener("input", () => {
+      const normalized = Number(el.scrubSlider.value) / 1000;
+      const timeline = MotionCore.scrubNormalized(normalized, state.durationSeconds, MotionCore.REVIEW_FPS);
+      applyPoseAtTime(timeline.timeSeconds);
+    });
+
+    // =========================================================================
+    // 6. GLB VALIDATION & ATOMIC ASSET REPLACEMENT
+    // =========================================================================
+    function populateClips(container) {
+      state.groups = container.animationGroups.slice();
+      state.clips = state.groups.map((g) => ({
+        name: g.name || "Unnamed Clip",
+        durationSeconds: Math.round(getGroupDuration(g) * 1000) / 1000
+      }));
+
+      el.clipSelect.replaceChildren();
+      if (state.clips.length === 0) {
+        el.clipSelect.add(new Option("No animation clips", ""));
+        el.clipUnavailableBox.classList.add("show");
+        selectClip(-1, false);
+        return;
+      }
+
+      el.clipUnavailableBox.classList.remove("show");
+      state.clips.forEach((clip, idx) => {
+        el.clipSelect.add(new Option(`${clip.name} (${clip.durationSeconds.toFixed(2)}s)`, String(idx)));
+      });
+      // Prefer Walk clip if available for motion review, otherwise first clip
+      const walkIdx = state.clips.findIndex((c) => /walk/i.test(c.name));
+      selectClip(walkIdx >= 0 ? walkIdx : 0, true);
+    }
+
+    async function loadGlbBytes(arrayBuffer, label) {
+      const validation = RigCore.validateGlbBuffer(arrayBuffer);
+      if (!validation.ok) {
+        showBanner(validation.error, "error");
+        return false;
+      }
+
+      try {
+        const safeFile = new File([arrayBuffer], "local-motion.glb", { type: "model/gltf-binary" });
+        let bounds;
+        const container = await session.replaceAsset(
+          () => BABYLON.SceneLoader.LoadAssetContainerAsync("", safeFile, scene, null, ".glb"),
+          (candidate) => { bounds = prepareModel(candidate); }
+        );
+        if (!container) return false;
+        state.bounds = bounds;
+        fitModelToView(bounds, true);
+        detectFootRig(container);
+        populateClips(container);
+        el.assetPill.textContent = label;
+        showBanner(`Loaded ${label} · ${state.clips.length} clip(s).`, "info");
+        return true;
+      } catch (err) {
+        showBanner(`Could not load GLB: ${err.message || "Unsupported asset"}. Previous model kept active.`, "error");
+        return false;
+      }
+    }
+
+    el.glbInput.addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = "";
+      if (!file) return;
+      try {
+        const buf = await file.arrayBuffer();
+        await loadGlbBytes(buf, "Local GLB");
+      } catch (err) {
+        showBanner(`Failed to read local file: ${err.message}`, "error");
+      }
+    });
+
+    el.btnLoadSample.onclick = async () => {
+      const sampleBytes = RigCore.createOriginalTestRigGlb();
+      await loadGlbBytes(sampleBytes.buffer, "Sample Rig");
+    };
+
+    el.btnLoadOperator.onclick = async () => {
+      if (!window.OperatorRig || typeof window.OperatorRig.build !== "function") return;
+      const opBytes = window.OperatorRig.build();
+      await loadGlbBytes(opBytes.buffer, "Operator Rig");
+    };
+
+    // =========================================================================
+    // 7. SINGLE RENDER LOOP & RESIZE OBSERVER
+    // =========================================================================
+    let pausedForTab = false;
+    document.addEventListener("visibilitychange", () => { pausedForTab = document.hidden; });
+
+    engine.runRenderLoop(() => {
+      if (pausedForTab) return;
+      if (state.playing) syncPlaybackTimeline();
+      scene.render();
+      updateFootContactOverlay();
+    });
+
+    new ResizeObserver(() => {
+      engine.resize();
+      if (state.bounds) fitModelToView(state.bounds, false);
+    }).observe(canvas);
+
+    // Read-only debug hook for browser & viewport checks
+    window.__motionInspectorDebug = () => {
+      const timeline = MotionCore.createTimelineState(
+        state.currentTimeSeconds,
+        state.durationSeconds,
+        MotionCore.REVIEW_FPS
+      );
+      return {
+        sceneCount: engine.scenes.length,
+        renderLoopCount: engine._activeRenderLoops ? engine._activeRenderLoops.length : null,
+        loadCount: session.loadCount,
+        disposeCount: session.disposeCount,
+        activeAnimationGroupCount: scene.animationGroups.length,
+        cameraView: state.cameraView,
+        activeClip: state.clips[state.activeIndex] ? state.clips[state.activeIndex].name : null,
+        timeline,
+        footContact: state.footContact
+      };
+    };
+
+    // Load immediately with the existing sample from ../rig-lab-core.js (or ?operator when requested)
+    if (new URLSearchParams(location.search).has("operator") && window.OperatorRig) {
+      el.btnLoadOperator.click();
+    } else {
+      el.btnLoadSample.click();
+    }
+  })();
+  </script>
+</body>
+</html>
