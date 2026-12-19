@@ -1,0 +1,553 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ORACLE X — Living Desk</title>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<style>
+*{box-sizing:border-box}
+:root{
+ --bg:#060910;
+ --panel:#101624;
+ --line:#233047;
+ --cyan:#55e6ff;
+ --muted:#8293ac;
+}
+body{
+ margin:0;background:var(--bg);color:#eef5ff;
+ font-family:system-ui,-apple-system,sans-serif;
+}
+header{
+ display:flex;justify-content:space-between;
+ align-items:center;padding:16px;
+ border-bottom:1px solid var(--line);
+}
+h1{font-size:20px;letter-spacing:4px;margin:0}
+small{color:var(--muted)}
+.status{color:#50efa8;font-size:11px}
+.metrics{
+ display:grid;grid-template-columns:repeat(3,1fr);
+ gap:8px;padding:10px;
+}
+.metric,.panel{
+ background:var(--panel);
+ border:1px solid var(--line);
+ border-radius:12px;padding:12px;
+}
+.metric strong{display:block;font-size:19px;margin-top:6px}
+#stage{position:relative;height:48vh;min-height:300px}
+#world{width:100%;height:100%;touch-action:none;outline:none}
+.overlay{
+ position:absolute;top:12px;left:12px;
+ pointer-events:none;font-size:11px;
+ color:var(--cyan);letter-spacing:2px;
+}
+.controls{
+ display:flex;gap:7px;padding:10px;
+ overflow-x:auto;
+}
+button{
+ border:1px solid #354761;border-radius:8px;
+ background:#151e30;color:white;padding:11px;
+ font-size:12px;white-space:nowrap;cursor:pointer;
+}
+button.active{border-color:var(--cyan);color:var(--cyan)}
+.roster{
+ display:grid;grid-template-columns:repeat(2,1fr);
+ gap:8px;padding:10px;
+}
+.agent{
+ background:var(--panel);padding:12px;
+ border:1px solid var(--line);
+ border-radius:10px;cursor:pointer;
+}
+.agent b{font-size:14px}
+.agent p{font-size:11px;color:var(--muted);margin:6px 0}
+.agent span{font-size:11px}
+.lower{
+ display:grid;grid-template-columns:1fr 1fr;
+ gap:10px;padding:10px;
+}
+.panel h3{
+ font-size:11px;letter-spacing:2px;
+ color:var(--muted);margin:0 0 12px;
+}
+#feed{height:175px;overflow:auto;font-size:11px}
+.log{padding:8px 0;border-bottom:1px solid var(--line)}
+#chart{width:100%;height:150px}
+footer{
+ text-align:center;color:var(--muted);
+ font-size:10px;padding:14px;
+}
+@media(max-width:600px){
+ .lower{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<header>
+ <div>
+  <h1>ORACLE X</h1>
+  <small>LIVING INTELLIGENCE SYSTEM</small>
+ </div>
+ <div class="status">● SIMULATION ONLINE</div>
+</header>
+
+<div class="metrics">
+ <div class="metric"><small>PORTFOLIO</small><strong id="balance">$11.00</strong></div>
+ <div class="metric"><small>AGENTS</small><strong>04</strong></div>
+ <div class="metric"><small>SIGNALS</small><strong id="signals">0</strong></div>
+</div>
+
+<div id="stage">
+ <canvas id="world"></canvas>
+ <div class="overlay">AUTONOMOUS COMMAND CENTER</div>
+</div>
+
+<div class="controls">
+ <button onclick="focusAgent(-1)">Overview</button>
+ <button onclick="triggerEvent('momentum')">Momentum event</button>
+ <button onclick="triggerEvent('risk')">Risk event</button>
+ <button onclick="triggerEvent('scan')">Market scan</button>
+ <button id="pause" onclick="togglePause()">Pause</button>
+</div>
+
+<div class="roster" id="roster"></div>
+
+<div class="lower">
+ <div class="panel">
+  <h3>MARKET TELEMETRY · SIMULATED</h3>
+  <canvas id="chart"></canvas>
+ </div>
+ <div class="panel">
+  <h3>AGENT ACTIVITY</h3>
+  <div id="feed"></div>
+ </div>
+</div>
+
+<footer>
+ ORACLE X V0.1 · PAPER SIMULATION · NO REAL TRADE EXECUTION
+</footer>
+
+<script>
+const canvas = document.getElementById("world");
+const engine = new BABYLON.Engine(canvas,true,{
+ preserveDrawingBuffer:false,
+ stencil:true
+});
+const scene = new BABYLON.Scene(engine);
+scene.clearColor = new BABYLON.Color4(.025,.035,.065,1);
+
+const V = (x,y,z)=>new BABYLON.Vector3(x,y,z);
+const camera = new BABYLON.ArcRotateCamera(
+ "camera",-Math.PI/2,1.05,15,V(0,1,0),scene
+);
+camera.attachControl(canvas,true);
+camera.lowerRadiusLimit=5;
+camera.upperRadiusLimit=24;
+camera.upperBetaLimit=Math.PI/2.05;
+camera.wheelPrecision=40;
+
+const light=new BABYLON.HemisphericLight("ambient",V(0,1,0),scene);
+light.intensity=1.2;
+
+const key=new BABYLON.PointLight("key",V(0,6,-4),scene);
+key.intensity=18;
+key.diffuse=new BABYLON.Color3(.5,.75,1);
+
+const glow=new BABYLON.GlowLayer("glow",scene,{
+ mainTextureFixedSize:256
+});
+glow.intensity=.45;
+
+function material(name,hex,emission=0){
+ const m=new BABYLON.StandardMaterial(name,scene);
+ m.diffuseColor=BABYLON.Color3.FromHexString(hex);
+ m.emissiveColor=m.diffuseColor.scale(emission);
+ m.specularColor=new BABYLON.Color3(.2,.2,.2);
+ return m;
+}
+
+const floor=BABYLON.MeshBuilder.CreateGround(
+ "floor",{width:24,height:24},scene
+);
+floor.material=material("floorMat","#111827");
+
+const gridMat=material("grid","#233c54",.5);
+for(let i=-10;i<=10;i++){
+ let a=BABYLON.MeshBuilder.CreateBox("gridX",{
+ width:.012,height:.012,depth:20
+ },scene);
+ a.position=V(i,.01,0);a.material=gridMat;
+ let b=BABYLON.MeshBuilder.CreateBox("gridZ",{
+ width:20,height:.012,depth:.012
+ },scene);
+ b.position=V(0,.01,i);b.material=gridMat;
+}
+
+const stations=[
+ {name:"MOMENTUM",x:-4,z:2,color:"#ff5577"},
+ {name:"RISK CONTROL",x:4,z:2,color:"#45ffad"},
+ {name:"PREDICTION",x:4,z:-3,color:"#b477ff"},
+ {name:"MARKET INTEL",x:-4,z:-3,color:"#65dfff"}
+];
+
+stations.forEach((s,i)=>{
+ const m=material("station"+i,s.color,.7);
+ const base=BABYLON.MeshBuilder.CreateCylinder(
+ "base"+i,{diameter:2.3,height:.12},scene
+ );
+ base.position=V(s.x,.06,s.z);
+ base.material=material("baseMat"+i,"#172334");
+
+ const screen=BABYLON.MeshBuilder.CreatePlane(
+ "screen"+i,{width:2.2,height:1.25},scene
+ );
+ screen.position=V(s.x,1.65,s.z+.5);
+
+ const tex=new BABYLON.DynamicTexture(
+ "display"+i,{width:512,height:256},scene,true
+ );
+ const ctx=tex.getContext();
+ ctx.fillStyle="#081422";
+ ctx.fillRect(0,0,512,256);
+ ctx.strokeStyle=s.color;
+ ctx.lineWidth=5;
+ ctx.strokeRect(5,5,502,246);
+ ctx.fillStyle=s.color;
+ ctx.font="bold 26px Arial";
+ ctx.fillText(s.name,25,42);
+ ctx.font="18px Arial";
+ ctx.fillText("INTELLIGENCE STATION",25,72);
+ ctx.beginPath();
+ for(let j=0;j<25;j++){
+  let x=25+j*19;
+  let y=185-Math.sin(j*.5+i)*30-j*1.8;
+  if(j===0)ctx.moveTo(x,y);
+  else ctx.lineTo(x,y);
+ }
+ ctx.stroke();
+ tex.update();
+ const sm=new BABYLON.StandardMaterial("screenMat"+i,scene);
+ sm.diffuseTexture=tex;
+ sm.emissiveTexture=tex;
+ sm.backFaceCulling=false;
+ screen.material=sm;
+
+ const ring=BABYLON.MeshBuilder.CreateTorus(
+ "ring"+i,{diameter:2.4,thickness:.035},scene
+ );
+ ring.position=V(s.x,.09,s.z);
+ ring.material=m;
+});
+
+const configs=[
+ {name:"DIAMOND",role:"Market Intelligence",color:"#65dfff",station:3},
+ {name:"RUBY",role:"Momentum Scout",color:"#ff5577",station:0},
+ {name:"EMERALD",role:"Risk Intelligence",color:"#45ffad",station:1},
+ {name:"AMETHYST",role:"Predictive Intelligence",color:"#b477ff",station:2}
+];
+
+const agents=[];
+let paused=false,signalCount=0,selected=-1;
+const skin=material("skin","#d5b5a4");
+
+function part(name,parent,pos,scale,mat){
+ const mesh=BABYLON.MeshBuilder.CreateSphere(
+ name,{diameter:1,segments:12},scene
+ );
+ mesh.parent=parent;
+ mesh.position=pos;
+ mesh.scaling=scale;
+ mesh.material=mat;
+ return mesh;
+}
+
+function joint(name,parent,pos){
+ const node=new BABYLON.TransformNode(name,scene);
+ node.parent=parent;node.position=pos;
+ return node;
+}
+
+function makeAgent(c,i){
+ const root=new BABYLON.TransformNode(c.name,scene);
+ root.position=V(-2.7+i*1.8,0,0);
+
+ const suit=material(c.name+"Suit",c.color,.18);
+ const dark=material(c.name+"Dark","#192236");
+ const hairMat=material(c.name+"Hair",
+ ["#e6c87a","#9c2339","#233f38","#59418a"][i]);
+
+ const hips=joint("hips",root,V(0,1.02,0));
+ part("pelvis",hips,V(0,0,0),V(.43,.32,.28),suit);
+
+ const torso=joint("torso",hips,V(0,.15,0));
+ part("body",torso,V(0,.24,0),V(.48,.66,.30),suit);
+
+ const head=joint("head",torso,V(0,.72,0));
+ part("face",head,V(0,.10,0),V(.32,.40,.31),skin);
+ part("hair",head,V(0,.19,.045),V(.36,.35,.36),hairMat);
+
+ const eyeMat=material(c.name+"Eyes","#101827");
+ part("eyeL",head,V(-.065,.12,-.14),V(.038,.028,.018),eyeMat);
+ part("eyeR",head,V(.065,.12,-.14),V(.038,.028,.018),eyeMat);
+
+ const arms=[],legs=[];
+ for(const side of [-1,1]){
+  const arm=joint("shoulder",torso,V(side*.29,.44,0));
+  part("upperArm",arm,V(0,-.17,0),V(.14,.37,.14),suit);
+  const elbow=joint("elbow",arm,V(0,-.34,0));
+  part("forearm",elbow,V(0,-.15,0),V(.12,.32,.12),dark);
+  part("hand",elbow,V(0,-.33,0),V(.12,.17,.10),skin);
+  arms.push({arm,elbow,side});
+
+  const leg=joint("hip",hips,V(side*.13,-.08,0));
+  part("thigh",leg,V(0,-.22,0),V(.19,.48,.20),dark);
+  const knee=joint("knee",leg,V(0,-.44,0));
+  part("shin",knee,V(0,-.20,0),V(.15,.43,.16),suit);
+  part("foot",knee,V(0,-.42,-.06),V(.18,.12,.28),dark);
+  legs.push({leg,knee,side});
+ }
+
+ const halo=BABYLON.MeshBuilder.CreateTorus(
+ c.name+"Halo",{diameter:.85,thickness:.025},scene
+ );
+ halo.parent=root;halo.position.y=.03;
+ halo.material=material(c.name+"HaloMat",c.color,1);
+
+ const label=BABYLON.MeshBuilder.CreatePlane(
+ c.name+"Label",{width:1.6,height:.35},scene
+ );
+ label.parent=root;label.position.y=2.45;
+ label.billboardMode=BABYLON.Mesh.BILLBOARDMODE_ALL;
+
+ const lt=new BABYLON.DynamicTexture(
+ c.name+"Text",{width:512,height:128},scene,true
+ );
+ lt.hasAlpha=true;
+ lt.drawText(c.name,null,85,"bold 55px Arial",c.color,"transparent",true);
+ const lm=new BABYLON.StandardMaterial(c.name+"LabelMat",scene);
+ lm.diffuseTexture=lt;lm.emissiveTexture=lt;
+ lm.useAlphaFromDiffuseTexture=true;
+ lm.disableLighting=true;
+ label.material=lm;
+
+ return {
+  ...c,root,hips,torso,head,arms,legs,
+  target:root.position.clone(),
+  state:"IDLE",timer:1+i*.6,
+  phase:i*2,priority:false
+ };
+}
+
+configs.forEach((c,i)=>agents.push(makeAgent(c,i)));
+
+function log(name,message,color="#8293ac"){
+ const row=document.createElement("div");
+ row.className="log";
+ const time=new Date().toLocaleTimeString();
+ row.textContent=time+" · "+name+" — "+message;
+ row.style.color=color;
+ const feed=document.getElementById("feed");
+ feed.prepend(row);
+ while(feed.children.length>35)feed.lastChild.remove();
+}
+
+function roster(){
+ document.getElementById("roster").innerHTML=agents.map((a,i)=>
+ `<div class="agent" onclick="focusAgent(${i})"
+ style="border-left:3px solid ${a.color}">
+ <b style="color:${a.color}">${a.name}</b>
+ <p>${a.role}</p>
+ <span id="state${i}">● ${a.state}</span>
+ </div>`
+ ).join("");
+}
+roster();
+
+function setState(a,state){
+ a.state=state;
+ document.getElementById("state"+agents.indexOf(a)).textContent="● "+state;
+}
+
+function moveToStation(a){
+ const s=stations[a.station];
+ a.target=V(s.x,0,s.z-1);
+ setState(a,"NAVIGATING");
+}
+
+function triggerEvent(type){
+ let a=agents[type==="risk"?2:type==="momentum"?1:0];
+ a.priority=true;
+ moveToStation(a);
+ signalCount++;
+ document.getElementById("signals").textContent=signalCount;
+ log("ORACLE",type.toUpperCase()+" event received","#55e6ff");
+ log(a.name,"Investigating simulated market event",a.color);
+}
+
+function focusAgent(i){
+ selected=i;
+ if(i<0){
+  camera.setTarget(V(0,1,0));
+  camera.radius=15;
+ }else{
+  camera.setTarget(agents[i].root.position.add(V(0,1.1,0)));
+  camera.radius=5.5;
+ }
+}
+
+function togglePause(){
+ paused=!paused;
+ document.getElementById("pause").textContent=paused?"Resume":"Pause";
+}
+
+let elapsed=0;
+
+function updateAgent(a,dt){
+ a.timer-=dt;
+ a.phase+=dt;
+ let walking=false;
+
+ if(a.state==="IDLE"&&a.timer<=0){
+  moveToStation(a);
+ }
+
+ if(a.state==="NAVIGATING"){
+  const d=a.target.subtract(a.root.position);
+  const distance=d.length();
+  if(distance>.08){
+   walking=true;
+   const step=Math.min(distance,dt*1.45);
+   a.root.position.addInPlace(d.normalize().scale(step));
+   const desired=Math.atan2(-d.x,-d.z);
+   const angle=Math.atan2(
+    Math.sin(desired-a.root.rotation.y),
+    Math.cos(desired-a.root.rotation.y)
+   );
+   a.root.rotation.y+=angle*Math.min(1,dt*7);
+  }else{
+   setState(a,"ANALYZING");
+   a.timer=3+Math.random()*4;
+   log(a.name,"Inspecting "+stations[a.station].name,a.color);
+  }
+ }
+
+ if(a.state==="ANALYZING"&&a.timer<=0){
+  setState(a,"REPORTING");
+  a.timer=2.5;
+  log(a.name,"Analysis complete. Reporting to Oracle.",a.color);
+ }
+
+ if(a.state==="REPORTING"&&a.timer<=0){
+  setState(a,"IDLE");
+  a.timer=3+Math.random()*5;
+  a.priority=false;
+  a.station=(a.station+1+Math.floor(Math.random()*2))%4;
+ }
+
+ const smooth=Math.min(1,dt*9);
+ const approach=(current,target)=>current+(target-current)*smooth;
+
+ a.hips.position.y=1.02+(walking?
+  Math.abs(Math.sin(elapsed*7))*.035:
+  Math.sin(a.phase*2)*.012);
+
+ a.torso.rotation.z=Math.sin(a.phase*1.4)*.018;
+ a.head.rotation.y=Math.sin(a.phase*.7)*.17;
+ a.head.rotation.x=Math.sin(a.phase*1.1)*.045;
+
+ a.legs.forEach(({leg,knee,side})=>{
+  const swing=walking?Math.sin(elapsed*7)*side*.48:0;
+  leg.rotation.x=approach(leg.rotation.x,swing);
+  knee.rotation.x=approach(knee.rotation.x,
+   walking?Math.max(0,-swing)*.8:0);
+ });
+
+ a.arms.forEach(({arm,elbow,side})=>{
+  let angle=walking?Math.sin(elapsed*7)*-side*.32:0;
+  let bend=0;
+  if(a.state==="ANALYZING"&&side===1){
+   angle=-.85+Math.sin(a.phase*3)*.12;
+   bend=-.5;
+  }
+  if(a.state==="REPORTING"){
+   angle=-.45+Math.sin(a.phase*4)*.15;
+   bend=-.65;
+  }
+  arm.rotation.x=approach(arm.rotation.x,angle);
+  arm.rotation.z=side*.08;
+  elbow.rotation.x=approach(elbow.rotation.x,bend);
+ });
+}
+
+const chart=document.getElementById("chart");
+const ctx=chart.getContext("2d");
+let prices=Array.from({length:55},(_,i)=>100+i*.08+Math.random()*2);
+
+function drawChart(){
+ chart.width=chart.clientWidth*2;
+ chart.height=chart.clientHeight*2;
+ const w=chart.width,h=chart.height;
+ ctx.clearRect(0,0,w,h);
+ ctx.strokeStyle="#233047";
+ ctx.lineWidth=1;
+ for(let i=1;i<5;i++){
+  ctx.beginPath();ctx.moveTo(0,h*i/5);
+  ctx.lineTo(w,h*i/5);ctx.stroke();
+ }
+ const min=Math.min(...prices)-.5;
+ const max=Math.max(...prices)+.5;
+ ctx.beginPath();
+ prices.forEach((p,i)=>{
+  const x=i*w/(prices.length-1);
+  const y=h-10-(p-min)/(max-min)*(h-20);
+  if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+ });
+ ctx.strokeStyle="#55e6ff";
+ ctx.lineWidth=3;
+ ctx.stroke();
+ ctx.lineTo(w,h);ctx.lineTo(0,h);ctx.closePath();
+ const g=ctx.createLinearGradient(0,0,0,h);
+ g.addColorStop(0,"#55e6ff44");
+ g.addColorStop(1,"#55e6ff00");
+ ctx.fillStyle=g;ctx.fill();
+}
+
+setInterval(()=>{
+ if(paused)return;
+ prices.push(prices[prices.length-1]+(Math.random()-.48)*1.1);
+ prices.shift();drawChart();
+},1500);
+
+setInterval(()=>{
+ if(!paused)triggerEvent(
+ ["momentum","risk","scan"][Math.floor(Math.random()*3)]
+ );
+},18000);
+
+engine.runRenderLoop(()=>{
+ const dt=Math.min(engine.getDeltaTime()/1000,.05);
+ if(!paused){
+  elapsed+=dt;
+  agents.forEach(a=>updateAgent(a,dt));
+ }
+ if(selected>=0){
+  const target=agents[selected].root.position.add(V(0,1.1,0));
+  camera.setTarget(BABYLON.Vector3.Lerp(camera.target,target,.06));
+ }
+ scene.render();
+});
+
+window.addEventListener("resize",()=>{
+ engine.resize();drawChart();
+});
+
+drawChart();
+log("SYSTEM","Living Desk initialized","#55e6ff");
+log("ORACLE","All agents online. Simulation only.","#50efa8");
+</script>
+</body>
+</html>
