@@ -10,10 +10,10 @@
       m.emissiveColor = C.FromHexString(color);
       return m;
     };
-    const tile = M.CreateBox(id+"-signal",{size:.167},scene);
+    const tile = M.CreateBox(id+"-signal",{size:.114},scene);
     tile.material = material("light","#60ffde");
     tile.isPickable = false;
-    const shell = M.CreateBox(id+"-shell",{size:.215},scene);
+    const shell = M.CreateBox(id+"-shell",{size:.138},scene);
     shell.material = material("glass","#cbfff4");
     shell.material.alpha = .14;
     shell.enableEdgesRendering();
@@ -94,10 +94,10 @@
       phase+=dt;
       chart.position.copyFrom(anchor);
       chart.position.y+=.75*blend;
-      chart.scaling.setAll(blend);
+      chart.scaling.setAll(blend*.91);
       cards.forEach(({plane},i)=>{
         const side=i ? 1 : -1;
-        plane.position.set(side*.62*spread,side*.075*spread,i*.055);
+        plane.position.set(side*.691*spread,side*.075*spread,i*.055);
         plane.rotation.y=side*(.24*spread+.22*Math.sin(phase*3));
         plane.rotation.z=side*.06*spread;
         plane.isVisible=!i || spread>.15;

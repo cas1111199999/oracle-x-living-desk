@@ -12,13 +12,15 @@
   function palm(a) {
     const hand = a.operator?.joint.RightHand || a.hand;
     hand.computeWorldMatrix(true);
-    return hand.getAbsolutePosition().clone();
+    const socket=a.operator?.expression?.socket;
+    return socket ? V.TransformCoordinates(socket,hand.getWorldMatrix()) : hand.getAbsolutePosition().clone();
   }
   function perform(a,goal,weight,look,dt,solve,{lean=0,nod=0,gesture=0}={}) {
     const j = a.operator?.joint;
-    const track = a.relay;
+    const track = a.relay || a.visualReach;
     const head = j?.Head || a.head;
     head.computeWorldMatrix(true);
+    track.focus=look;
     const dir = look.subtract(head.getAbsolutePosition());
     const delta = Math.atan2(dir.x,dir.z)-a.root.rotation.y;
     const blend = 1-Math.exp(-13*dt);
@@ -43,16 +45,21 @@
     if (!goal || !weight) return palm(a);
     const torso = j?.Spine || a.torso;
     const shoulder = j?.RightUpperArm || a.shoulderR;
-    const local = V.TransformCoordinates(goal,torso.computeWorldMatrix(true).clone().invert())
+    const handProfile=a.operator?.expression;
+    const up=Q.RotationYawPitchRoll(a.root.rotation.y,-Math.PI/2,0);
+    let pivot=goal;
+    if(handProfile) {
+      up.multiplyInPlace(handProfile.twist);
+      pivot=goal.subtract(handProfile.socket.rotateByQuaternionToRef(up,new V()));
+    }
+    const local = V.TransformCoordinates(pivot,torso.computeWorldMatrix(true).clone().invert())
       .subtractInPlace(shoulder.position);
     const p = solve(local.x,local.y,local.z,-a.forearmR.position.y,-a.hand.position.y);
     if (j) {
       rotation(shoulder,p.yaw,p.pitch,0,weight);
       rotation(j.RightForearm,0,p.bend,0,weight);
       j.RightForearm.computeWorldMatrix(true);
-      // Orient the fingers forward. Both supported profiles use the hand joint
-      // as the interaction anchor. No uncalibrated bone-name guessing.
-      const up = Q.RotationYawPitchRoll(a.root.rotation.y,-Math.PI/2,0);
+      // The measured socket still follows the actual world rotation after blending.
       const wrist = Q.Inverse(j.RightForearm.absoluteRotationQuaternion).multiply(up);
       Q.SlerpToRef(Q.Identity(),wrist,weight,j.RightHand.rotationQuaternion ||= Q.Identity());
     } else {

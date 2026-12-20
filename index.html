@@ -81,6 +81,20 @@
   <link rel="stylesheet" href="./living/desk.css">
 </head>
 <body>
+<dialog id="wardrobe" aria-labelledby="wtitle">
+  <div class="wardrobeHead">
+    <button class="btn" id="closeRoster">Done</button>
+    <h2 id="wtitle">Wardrobe</h2>
+    <label for="targetAgent">Choose operator</label>
+    <select id="targetAgent"></select>
+    <div id="lookStatus" role="status">Choose a character for this operator.</div>
+  </div>
+  <div id="looks"></div>
+  <p><a href="./rig-lab/asset-importer/" target="_blank" rel="noopener">GLB and FBX importer</a> · <a href="./rig-lab/?operator" target="_blank" rel="noopener">Rig Lab</a></p>
+  <p>Each operator keeps their role. Swaps wait for active contact to finish. Reload to restore the original team.</p>
+</dialog>
+
+
   <canvas id="renderCanvas" aria-label="Oracle X Living Desk 3D Command Center"></canvas>
 
   <div id="fallback2d">
@@ -110,6 +124,7 @@
   <div class="stream">
     <div class="stream-head">
       <button class="btn" id="watch">Track relay</button>
+      <button class="btn" id="cinema">Cinema</button>
       <label><input type="checkbox" id="auto" checked> Auto</label>
       <label><input type="checkbox" id="reduce"> Less motion</label>
     </div>
@@ -117,7 +132,7 @@
   </div>
   <div class="hud-bottom">
     <div class="card" aria-label="Agent Status">
-      <h3>Tap to follow <a style="float:right;color:inherit" href="./rig-lab/?operator">Rig Lab ↗</a></h3>
+      <h3>Tap to follow <button id="openRoster">Wardrobe</button></h3>
       <div id="agentList"></div>
     </div>
     <div class="card" aria-label="Activity Log">
@@ -126,18 +141,27 @@
     </div>
   </div>
 
+  <div id="filmBar" hidden>
+    <div><span class="brand">ORACLE <em>X</em></span> <small>SIMULATION</small></div>
+    <button class="btn" id="leaveCinema">Exit cinema</button>
+  </div>
+  <div id="filmCaption" hidden></div>
   <div id="perfPill"></div>
   <script src="https://cdn.babylonjs.com/babylon.js"></script>
-  <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
-  <script src="./rig-lab/rig-lab-core.js"></script>
-  <script src="./operator-rig.js"></script>
-  <script src="./behaviors/operator-personalities.js"></script>
-  <script src="./handoffs/handoff-core.js"></script>
-  <script src="./coordination/relay-coordinator.js"></script>
-  <script src="./living/pose.js"></script>
-  <script src="./living/hologram.js"></script>
-  <script src="./living/relays.js"></script>
-  <script>
+<script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+<script src="./rig-lab/rig-lab-core.js"></script>
+<script src="./operator-rig.js"></script>
+<script src="./behaviors/operator-personalities.js"></script>
+<script src="./handoffs/handoff-core.js"></script>
+<script src="./coordination/relay-coordinator.js"></script>
+<script src="./character-handoff.js"></script>
+<script src="./living/expression.js"></script>
+<script src="./living/deck.js"></script>
+<script src="./living/pose.js"></script>
+<script src="./living/hologram.js"></script>
+<script src="./living/relays.js"></script>
+<script src="./living/wardrobe.js"></script>
+<script>
   (() => {
     "use strict";
 
@@ -190,7 +214,7 @@
     }
 
     const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-    const engine = new BABYLON.Engine(canvas, true, { preserveDrawingBuffer: false, stencil: false, powerPreference: "high-performance" });
+    const engine = new BABYLON.Engine(canvas, location.hash==="#msaa", { preserveDrawingBuffer: false, stencil: false, powerPreference: "high-performance" });
     let qualityMode = isMobile || matchMedia("(pointer: coarse)").matches ? "Mobile" : "Desktop";
 
     function applyQuality(mode) {
@@ -259,6 +283,7 @@
     floorMat.specularColor = new BABYLON.Color3(0.1, 0.25, 0.35);
     floor.material = floorMat;
 
+    dressDeck(scene,floor);
     // Subtle Grid Ring
     const ring = BABYLON.MeshBuilder.CreateTorus("ring", { diameter: 7.4, thickness: 0.04, tessellation: 64 }, scene);
     ring.position.y = 0.02;
@@ -414,25 +439,19 @@
       };
     }
 
-    function transferSignal(agent, station, elapsed) {
+    function transferSignal(agent, station, elapsed, dt) {
       if (station.reservedBy !== agent.id) return;
       const progress = smooth((elapsed - 0.78) / 0.94);
       const target = BABYLON.Vector3.Lerp(station.source, station.dock, progress);
       target.y += 0.14 * Math.sin(Math.PI * progress);
-      const local = BABYLON.Vector3.TransformCoordinates(target,
-        agent.torso.computeWorldMatrix(true).clone().invert()).subtractInPlace(agent.shoulderR.position);
-      const pose = armAngles(local.x, local.y, local.z, -agent.forearmR.position.y, -agent.hand.position.y);
       const weight = smooth(elapsed / 0.62) * smooth((2.6 - elapsed) / 0.62);
-      agent.shoulderR.rotation.y = pose.yaw * weight;
-      agent.upperArmR.rotation.x = pose.pitch * weight;
-      agent.forearmR.rotation.x = -0.15 + (pose.bend + 0.15) * weight;
-      agent.hand.computeWorldMatrix(true);
-      const touches = point => BABYLON.Vector3.DistanceSquared(agent.hand.getAbsolutePosition(), point) < 0.0004;
+      const palm=DeskPose.perform(agent,target,weight,target,dt,armAngles);
+      const touches = point => BABYLON.Vector3.DistanceSquared(palm, point) < 0.0004;
       if (station.transfer === "ready" && elapsed >= 0.62 && elapsed < 0.78 && touches(station.source)) {
-        station.signal.parent = agent.hand;
-        station.signal.position.setAll(0);
+
         station.transfer = "carrying";
       }
+      if (station.transfer === "carrying") station.signal.position.copyFrom(palm);
       if (station.transfer === "carrying" && elapsed >= 1.72 && touches(station.dock)) {
         station.signal.parent = null;
         station.signal.position.copyFrom(station.dock);
@@ -846,10 +865,12 @@
         this.head.rotation.y = ease(this.head.rotation.y, gazeYaw + gesture.lookYaw, blend);
         this.head.rotation.x = ease(this.head.rotation.x, this.state === "reach" ? 0.23 : gesture.lookPitch, blend);
 
-        if (this.state === "reach" && this.targetStation) {
-          transferSignal(this, this.targetStation, 2.6 - this.stateTimer);
-        }
         this.operator?.sync();
+        if (this.state === "reach" && this.targetStation) {
+          this.visualReach ||= {pitch:this.head.rotation.x,yawHead:this.head.rotation.y};
+          transferSignal(this, this.targetStation, 2.6 - this.stateTimer,dt);
+          this.visualReach.grip=this.targetStation.transfer==="carrying" ? .72 : 0;
+        } else this.visualReach=null;
       }
     }
 
@@ -872,10 +893,14 @@
       const asset = await BABYLON.SceneLoader.LoadAssetContainerAsync("", file, scene, null, ".glb");
       try {
         if (ticket !== agent.ticket) return asset.dispose();
-        if (agent.relay && localFile) throw Error("Wait for the relay to finish before swapping rigs.");
+        if ((agent.relay||agent.state==="reach") && localFile) throw Error("Wait for the relay to finish before swapping rigs.");
         for (const group of [...asset.animationGroups]) {
           group.stop();
           group.dispose();
+        }
+        if(localFile && typeof window.DeskMaterials?.apply==="function"){
+          await window.DeskMaterials.apply({scene,asset,operator:agent.id});
+          if(ticket!==agent.ticket)return asset.dispose();
         }
         asset.meshes.forEach(mesh => {
           mesh.isPickable = false;
@@ -932,7 +957,7 @@
         agent.shoulderR.position.y += lift;
         agent.forearmR.position.copyFrom(joint.RightForearm.position);
         agent.hand.position.copyFrom(joint.RightHand.position);
-        agent.operator = { joint, sync, asset, local: !!localFile };
+        agent.operator = { joint, sync, asset, local: !!localFile, expression:DeskExpression.bind(agent,joint) };
         previous?.asset.dispose();
         return true;
       } catch (error) {
@@ -940,13 +965,7 @@
         throw error;
       }
     }
-    for (const agent of agents) {
-      equip(agent).catch(error => {
-        console.warn("Operator load failed",error);
-        logMsg(agent.name,"Using basic rig.");
-      }).finally(()=>{ agent.loading=false; });
-    }
-
+    const {catalog,swap}=DeskWardrobe.attach(agents,equip,()=>following,logMsg);
     const relays = DeskRelays.create({scene,agents,stations,solve:armAngles,log:logMsg});
     // Subscribe Agents to Simulated Event Bus
     eventBus.on(evt => {
@@ -971,7 +990,7 @@
     // =========================================================================
     // 5. PHASE 2 GLB RIG ADAPTER (Load & Audit Any Licensed GLB)
     // =========================================================================
-    // Keep the file local. Only the documented bind layout can drive a live
+    // Keep the file local. Only documented rig profiles can drive a live
     // operator. Other self-contained GLBs remain independent preview models.
     const preview = new RigLabCore.RigSessionManager();
     const defaultAgent = agents.find(a => a.id === "emerald");
@@ -984,13 +1003,13 @@
       const request = ++selection;
       preview.generation++;
       try {
-        const bytes = await file.arrayBuffer();
-        if (request !== selection) return;
-        const check = RigLabCore.validateGlbBuffer(bytes);
-        if (!check.ok) throw Error(check.error);
-        const safeFile = new File([bytes], "character.glb", {type:"model/gltf-binary"});
-        if (OperatorRig.matchesProfile(check.json)) {
+        if(target.loading||target.relay||target.state==="reach")throw Error("Wait for contact to finish.");
+        const checked=await DeskWardrobe.validate(file);
+        if(request!==selection)return;
+        const safeFile=checked.file;
+        if (checked.compatible) {
           if (await equip(target,safeFile)) {
+            target.look=null;
             if (preview.activeContainer) {
               preview.disposeContainer(preview.activeContainer);
               preview.activeContainer = null;
@@ -1000,9 +1019,7 @@
           }
           return;
         }
-        if (check.json.cameras?.length || check.json.extensions?.KHR_lights_punctual) {
-          throw Error("Use Rig Lab for files with their own lights or cameras.");
-        }
+        
         const model = await preview.replaceAsset(() =>
           BABYLON.SceneLoader.LoadAssetContainerAsync("",safeFile,scene,null,".glb"), candidate => {
             candidate.meshes.forEach(m => { m.isPickable = false; });
@@ -1042,7 +1059,31 @@
       relays.stop();
       nextAuto=performance.now()+30000;
     };
+    const portRings=scene.meshes.filter(m=>/^(source|dock)_/.test(m.name));
+    let cinema=false;
+    function setCinema(on){
+      cinema=on && !relays.reduced;
+      document.body.classList.toggle('cinematic',cinema);
+      ui('filmBar').hidden=ui('filmCaption').hidden=!cinema;
+      for(const ring of portRings)ring.isVisible=!cinema;
+      camera.lowerRadiusLimit=cinema?1.25:2.8;
+      if(cinema){
+        if(!following) {
+          if(!relays.busy) team();
+          watch();
+        }
+        ui('leaveCinema').focus();
+      } else {
+        ui('overview').click();
+        ui('cinema').focus();
+      }
+    }
+    ui("cinema").onclick=()=>setCinema(true);
+    ui("leaveCinema").onclick=()=>setCinema(false);
+    window.addEventListener('keydown',e=>{if(cinema&&e.key==="Escape")setCinema(false);});
     function less(value) {
+      ui('cinema').disabled=value;
+      if(cinema&&value)setCinema(false);
       ui("reduce").checked=value;
       relays.mode(value);
       if(value) {
@@ -1078,7 +1119,7 @@
     scene.onBeforeRenderObservable.add(() => {
       for (const station of stations) {
         let blocked = false;
-        if (watching && relays.active.size) {
+        if (cinema || (watching && relays.active.size)) {
           blocked=true;
         } else if (following) {
           const p = following.root.position, eye = camera.position, st = station.root.position;
@@ -1087,9 +1128,9 @@
           const t = (x*dx+z*dz)/(dx*dx+dz*dz);
           blocked = t > 0 && t < 1 && Math.hypot(x-t*dx,z-t*dz) < 1;
         }
-        station.screen.material.alpha = blocked ? .09 : .92;
+        station.screen.material.alpha = cinema ? 0 : blocked ? .09 : .92;
         station.screen.isPickable = !blocked;
-        station.base.visibility = blocked ? .1 : 1;
+        station.base.visibility = cinema ? 0 : blocked ? .1 : 1;
       }
     });
     const rows = agents.map(a => {
@@ -1119,19 +1160,61 @@
       if(paused) relays.stop("hidden",true);
     });
     let qualityAt=performance.now()+5000;
+    function caption(text) {
+      if(ui('filmCaption').textContent!==text)ui('filmCaption').textContent=text;
+    }
     function followRelay(dt) {
       const l=[...relays.active.values()].find(l=>l.job.kind==="market.signal") || relays.active.values().next().value;
-      if (!l || !watching) return;
+      if(cinema&&following) {
+        caption(following.name+"   /   "+following.role);
+        const w=1-Math.exp(-4*dt);
+        camera.alpha+=angleDelta(camera.alpha,Math.PI/2-following.root.rotation.y+.39)*w;
+        camera.beta+=(1.46-camera.beta)*w;
+        camera.radius+=(Math.max(1.46,1.14*canvas.clientHeight/canvas.clientWidth)-camera.radius)*w;
+        camera.target.y+=(1.38-camera.target.y)*w;
+        return;
+      }
+      if (!l || !watching) {
+        if(cinema){
+          caption(relays.busy?"Preparing handoff":"Living Desk   /   Read only");
+          const w=1-Math.exp(-1.8*dt);
+          BABYLON.Vector3.LerpToRef(camera.target,new BABYLON.Vector3(0,.8,0),w,camera.target);
+          camera.radius+=(overviewRadius()-camera.radius)*w;
+          camera.beta+=(1.02-camera.beta)*w;
+        }
+        return;
+      }
       const p=l.source.standPos, q=l.dest.standPos;
       const w=1-Math.exp(-4*dt);
       const focus=BABYLON.Vector3.Center(p,q);
       focus.y=1.21;
-      const angle=Math.hypot(focus.x,focus.z)>.1 ? Math.atan2(focus.z,focus.x) :
+      let angle=Math.hypot(focus.x,focus.z)>.1 ? Math.atan2(focus.z,focus.x) :
         Math.atan2(q.x-p.x,p.z-q.z)+.42;
-      const radius=Math.max(4.8,4.55*canvas.clientHeight/canvas.clientWidth);
+      let radius=Math.max(4.8,4.55*canvas.clientHeight/canvas.clientWidth);
+      if(cinema){
+        const tags={pickup:"Pickup",carry:"Carry",anticipate:"Windup",flight:"Pass",absorb:"Catch",inspect:"Inspection",dock:"Dock",verify:"Dock",docked:"Stored",return:"Recovery",approach:"Approach"};
+        caption(l.a.name+"  →  "+l.b.name+"    /    "+tags[l.phase]);
+        const approach=l.phase==="approach";
+        const u=l.phase==="flight"?l.core.snapshot().progress:0;
+        const close=l.phase==="flight"?smooth((u-.6)/.4):["absorb","inspect","dock","verify","docked"].includes(l.phase)?1:0;
+        const aspect=canvas.clientHeight/canvas.clientWidth;
+        radius=approach?Math.max(6.7,6.8*aspect):Math.max(4.1,3.88*aspect);
+        if(approach) {
+          BABYLON.Vector3.LerpToRef(focus,BABYLON.Vector3.Center(l.a.root.position,l.b.root.position),.5,focus);
+          focus.y=1.0;
+        } else {
+          focus.y=1.26+.21*Math.sin(Math.PI*u);
+          const dest=DeskPose.nearby(l.b,.065,l.phase==="inspect"?1.78:1.52,.16);
+          BABYLON.Vector3.LerpToRef(focus,dest,close,focus);
+          radius+=(Math.max(l.phase==="inspect"?2.84:2.23,2.83*aspect)-radius)*close;
+          angle+=.18*(1-close);
+          const face=Math.PI/2-l.b.root.rotation.y;
+          angle+=Math.max(-.5,Math.min(.5,angleDelta(angle,face)))*close;
+        }
+      }
       camera.alpha+=angleDelta(camera.alpha,angle)*w;
       BABYLON.Vector3.LerpToRef(camera.target,focus,w,camera.target);
-      camera.beta+=(1.34-camera.beta)*w;
+      camera.beta+=((cinema?1.43:1.34)-camera.beta)*w;
       camera.radius+=(radius-camera.radius)*w;
     }
 
@@ -1139,13 +1222,21 @@
       if (paused) return;
       const raw = engine.getDeltaTime()/1000;
       const now=performance.now();
-      if(raw>.25 && relays.active.size) relays.stop("frame gap");
-      const dt = Math.min(raw,.1);
+      if(raw>.6 && relays.active.size) relays.stop("frame gap");
+      const dt = Math.min(raw,.15);
+      for (const a of agents) {
+        if (a.pendingLook && !a.loading && !a.relay && a.state!=="reach") {
+          const key=a.pendingLook;
+          a.pendingLook=null;
+          swap(a,key);
+        }
+      }
+      if (agents.some(a=>a.loading) || raw>.45) nextAuto=Math.max(nextAuto,now+2400);
       intention(now);
       relays.before();
 
       schedulerAcc += dt;
-      if (schedulerAcc >= 0.33) {
+      if (schedulerAcc >= 0.33 && !agents.some(a=>a.loading)) {
         schedulerAcc = 0;
         if(!relays.reduced) agents.forEach(a => a.decideNextTask(stations));
       }
@@ -1155,6 +1246,7 @@
       for(let i=0;i<steps;i++) {
         agents.forEach(a=>a.update(dt/steps,agents));
         relays.update(dt/steps);
+        for(const agent of agents) agent.operator?.expression?.step(dt/steps,relays.reduced);
       }
       followRelay(dt);
       if (following) {
@@ -1191,6 +1283,12 @@
           relays.busy ? "Waiting for operators" : "Desk available");
         agents.forEach((a,i) => {
           const station = a.targetStation || a.pendingStation;
+          const outfit = catalog.find(row=>row[0]===a.look);
+          const who = a.loading ? "Loading…" : outfit ? outfit[1] : a.role;
+          if(rows[i].dataset.who!==who) {
+            rows[i].dataset.who=who;
+            rows[i].firstElementChild.lastChild.textContent=" · "+who;
+          }
           const state = a.pendingStation && a.state === "idle" ? "waiting" : a.state;
           const action = state === "reach" && station.transfer !== "ready" ? station.transfer : state;
           const status = station ? `${action} → ${station.label}` : state;
@@ -1208,7 +1306,7 @@
       else if (Math.abs(camera.radius - fittedRadius) < 0.01) camera.radius = nextRadius;
       fittedRadius = nextRadius;
     });
-    logMsg("System", "Oracle X Living Desk initialized (Simulation Mode).");
+    logMsg("System","Living Desk · simulation only");
   })();
   </script>
 </body>

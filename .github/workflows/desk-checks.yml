@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   dashboard:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -21,11 +21,14 @@ jobs:
         run: node --test $(find . -name '*.test.cjs' -not -path '*/node_modules/*')
       - name: Prepare Chromium
         run: |
-          npm install --no-save --ignore-scripts playwright@1.56.1
+          npm install --no-save --ignore-scripts playwright@1.56.1 babylonjs@9.40.0 babylonjs-loaders@9.40.0
+          mkdir -p .runtime
+          cp node_modules/babylonjs/babylon.js node_modules/babylonjs-loaders/babylonjs.loaders.min.js .runtime/
           npx playwright install --with-deps chromium
       - name: Test dashboard on desktop and phone layouts
         env:
           DESK_EVIDENCE: evidence
+          BABYLON_DIR: .runtime
         run: node tests/desk-browser.cjs
       - uses: actions/upload-artifact@v4
         if: always()

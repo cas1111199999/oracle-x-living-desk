@@ -134,6 +134,7 @@
       // this chain there instead of replaying the object back to source.
       if (l.phase==="docked") return settle(l,false);
       if (l.phase!=="return") {
+        l.contact?.cancel();
         l.core.cancel(reason);
         l.reason=reason;
         l.returnFrom=l.slot.tile.position.clone();
@@ -211,6 +212,9 @@
       const {a,b,source,dest,slot,job,lease,core,origin}=l;
       l.t+=dt;
       const t=l.t;
+      a.relay.grip=l.phase==="carry"?.88:l.phase==="pickup"?.87*smooth((t-.38)/.17):0;
+      b.relay.grip=l.phase==="verify"?.6:0;
+      b.relay.recoil=0;
       const act=(who,target,weight,look,extras)=>perform(who,target,weight,look,dt,solve,extras);
       const receive=()=>nearby(b,.17,1.43,.4);
       const hold=()=>nearby(a,.19,1.32,.37);
@@ -280,8 +284,16 @@
         default: {
           // During flight the receiving hand is already extended. Measure
           // the actual world joint, including any active local GLB profile.
-          const measured=l.phase==="flight" ? act(b,l.catch,1,slot.tile.position,
-            {lean:.09*Math.sin(Math.PI*core.snapshot().progress)}) : palm(b);
+          let measured=palm(b);
+          if(l.phase==="flight"){
+            const f0=core.snapshot(), u=f0.progress;
+            const lead=Math.min(1,u+.075);
+            const h=Math.min(1.1,Math.max(.18,.28*V.Distance(l.release,l.catch)));
+            const look=V.FromArray(OracleHandoffs.arc(l.release.asArray(),l.catch.asArray(),lead,h));
+            const adjust=Math.sin(Math.PI*u)*(1-smooth((u-.58)/.29));
+            const reach=nearby(b,.17,1.43+.07*adjust,.40+.034*adjust);
+            measured=act(b,reach,1,look,{lean:.09*Math.sin(Math.PI*u)});
+          }
           const {frame:f,event}=core.update(slot.pinned() ? 0 : dt,{receiverPalm:measured.asArray()});
           if(event) {
             if(event.status!=="docked") return recover(l,event.reason);
@@ -290,7 +302,17 @@
           }
           if(f.phase!==l.phase) {
             if(f.phase==="flight" && !near(slot.tile.position,l.release)) return recover(l,"release missed");
+            if(f.phase==="flight"){
+              // Noel owns the event, visual and station lease throughout. GPT's
+              // shorter tolerance gates release and acceptance on the same clock.
+              const lift=Math.min(1.1,Math.max(.18,.28*V.Distance(l.release,l.catch)));
+              l.contact=new CharacterHandoff.Handoff(a.id,b.id,{duration:.8,lift,tolerance:.035});
+              const readyNow=near(act(b,l.catch,1,l.release),l.catch)&&facing(b);
+              if(!l.contact.release(slot.tile.position.asArray(),l.catch.asArray(),readyNow))
+                return recover(l,"receiver not ready");
+            }
             if(f.phase==="absorb") {
+              if(l.contact.update(.8,measured.asArray()).state!=="inspect")return recover(l,"missed-catch");
               l.error=V.Distance(measured,l.catch);
               log(b.name,job.id+" · caught · "+(100*l.error).toFixed(1)+" cm");
             }
@@ -300,6 +322,7 @@
           const u=f.progress;
           const point=V.FromArray(f.position);
           if(f.phase==="anticipate") {
+            a.relay.grip=.9*(1-smooth((u-.55)/.36));
             const wind=Math.sin(Math.PI*Math.min(1,u/.8));
             const target=V.Lerp(hold(),l.release,smooth((u-.25)/.52));
             target.y-=.135*wind;
@@ -310,20 +333,34 @@
             const follow=l.release.add(new V(0,.1*Math.sin(Math.PI*Math.min(1,u*3)),0));
             act(a,follow,1-smooth((u-.18)/.7),point);
             if (!l.t) act(b,l.catch,1,point);
-            slot.move(point,"in-transit",true);
+            const check=l.contact.update(Math.max(0,u*.8-l.contact.elapsed),measured.asArray());
+            if(check.state!=="flight")return recover(l,"flight mismatch");
+            slot.move(V.FromArray(check.position),"in-transit",true);
             slot.tile.rotation.x=u*2*Math.PI;
           } else {
             const recoil=f.phase==="absorb" ? Math.sin(Math.PI*u) : 0;
             const inspect=f.phase==="inspect";
+            b.relay.recoil=recoil;
+            b.relay.grip=inspect?.73:f.phase==="absorb"?.95*smooth(u*2.7):.73-.15*u;
             if(inspect && u>.20) b.relay.yaw=bearing(b,dest.root.position);
             let target=nearby(b,.1,1.49,.36);
             if(f.phase==="absorb") {
               target=V.Lerp(l.catch,target,smooth(u));
               target.y-=.105*recoil;
+              const incoming=l.catch.subtract(l.release).normalize();
+              target.addInPlace(incoming.scale(.067*recoil));
             }
             if(f.phase==="dock") target=V.Lerp(target,dest.dock,smooth(u));
             const nod=inspect ? Math.sin(Math.PI*u) : 0;
-            const p=act(b,target,1,target,{lean:-.14*recoil,nod:.14*nod,gesture:nod});
+            // Inspect the raised data, then return attention to the dock.
+            const look=target.clone();
+            if(inspect){
+              const read=smooth(u*5)*(1-smooth((u-.78)/.22));
+              look.y+=.56*read;
+              look.x+=Math.cos(b.root.rotation.y)*.17*Math.sin(2*Math.PI*u)*read;
+              look.z-=Math.sin(b.root.rotation.y)*.17*Math.sin(2*Math.PI*u)*read;
+            }
+            const p=act(b,target,1,look,{lean:-.14*recoil,nod:.05*nod,gesture:nod});
             act(a,null,0,head(b),{gesture:.6*nod});
             slot.move(p,b.id);
             if (inspect) {
