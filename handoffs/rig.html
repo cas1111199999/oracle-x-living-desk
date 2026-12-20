@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cooperative handoff · Oracle X</title>
+  <link rel="stylesheet" href="rig.css">
+</head>
+<body>
+  <main>
+    <header>
+      <strong><svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M3 7 13 1 23 7 23 19 13 25 3 19Z M3 7 13 13 23 7 M13 13V25"/></svg> ORACLE X</strong>
+      <span>Motion lab</span>
+      <a href="./index.html">2D lab ↗</a>
+    </header>
+    <section class="title">
+      <h1>Cooperative handoff</h1>
+      <small>Simulation only</small>
+    </section>
+    <div class="panel">
+      <div class="stage">
+        <canvas id="view" aria-label="Ruby throws a signal to Diamond for inspection and docking. Drag to orbit the camera."></canvas>
+        <div class="names"><b>Ruby</b><b>Diamond</b></div>
+        <button id="reset" title="Reset camera">Reset view</button>
+        <div id="loading" role="status">Loading operator rigs…</div>
+      </div>
+      <div class="transport">
+        <div id="steps" aria-label="Handoff sequence">
+          <span>Windup</span><span>Flight</span><span>Catch</span><span>Inspect</span><span>Dock</span>
+        </div>
+        <div class="controls">
+          <button id="pass" disabled>Pass signal</button>
+          <button id="pause" disabled>Pause</button>
+          <button id="cancel" disabled>Cancel</button>
+          <label><input type="checkbox" id="miss"> Miss catch</label>
+          <label><input type="checkbox" id="slow"> Slow motion</label>
+        </div>
+      </div>
+    </div>
+    <div class="readout">
+      <div><small>Transfer</small><output id="status">Preparing</output></div>
+      <div><small>Owner</small><span id="owner">Ruby</span></div>
+      <div><small>Catch error</small><span id="error">—</span></div>
+    </div>
+    <p>Drag to orbit. Catch error measures the distance from Diamond’s palm to the signal at contact. The limit is 12 cm.</p>
+  </main>
+  <script src="https://cdn.babylonjs.com/babylon.js"></script>
+  <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+  <script src="../rig-lab/rig-lab-core.js"></script>
+  <script src="../operator-rig.js"></script>
+  <script src="./handoff-core.js"></script>
+  <script src="./rig-motion.js"></script>
+  <script src="./rig.js"></script>
+</body>
+</html>
