@@ -1,0 +1,214 @@
+// Optional Playwright smoke and fault checks for the actual root dashboard.
+// Wrap the scene factory in the test realm only. No global control API in production.
+const assert=require("node:assert/strict");
+const path=require("node:path");
+const {pathToFileURL}=require("node:url");
+const {chromium}=require("playwright");
+const {mkdirSync}=require("node:fs");
+const evidence=process.env.DESK_EVIDENCE;
+if(evidence) mkdirSync(evidence,{recursive:true});
+
+async function open(browser,width,height) {
+  const mobile=width<600;
+  const page=await browser.newPage({viewport:{width,height},isMobile:mobile,hasTouch:mobile});
+  page.errors=[];
+  page.on("pageerror",e=>{page.errors.push(e.message);console.error(e.message);});
+  if(process.env.BABYLON_DIR) {
+    await page.route("https://cdn.babylonjs.com/**",r=>r.fulfill({
+      path:path.join(process.env.BABYLON_DIR,path.basename(r.request().url())),
+      contentType:"application/javascript"}));
+  }
+  await page.addInitScript(()=>{
+    let api;
+    Object.defineProperty(window,"DeskRelays",{get(){return api;},set(v){
+      const create=v.create;
+      v.create=args=>{
+        const desk=create(args);
+        const test=window.probe={desk,args,times:[],phases:{},max:0,min:Infinity,
+          ids:{},errors:[],peaks:0,heap:0};
+        document.getElementById("auto").checked=false;
+        const update=desk.update;
+        desk.update=dt=>{
+          update(dt);
+          const seen=new Set();
+          const agents=new Set();
+          for(const l of desk.active.values()) {
+            const {eventId:id}=l.lease;
+            const data=l.slot.tile.metadata;
+            if(!data || data.eventId!==id || seen.has(id)) test.errors.push("object identity");
+            seen.add(id);
+            for(const a of [l.a,l.b]) {
+              if(agents.has(a.id)) test.errors.push("agent conflict");
+              agents.add(a.id);
+            }
+            (test.phases[id] ||= {})[l.phase]=true;
+            if(l.error!==undefined) test.max=Math.max(test.max,l.error);
+            if(l.phase==="flight") (test.ids[id] ||= {})[l.lease.hop]=l.lease.source;
+          }
+          test.peaks=Math.max(test.peaks,seen.size);
+          for(const a of args.agents) for(const b of args.agents) if(a!==b)
+            test.min=Math.min(test.min,BABYLON.Vector3.Distance(a.root.position,b.root.position));
+        };
+        args.scene.onAfterRenderObservable.add(()=>{
+          if(!desk.busy) return;
+          test.times.push(args.scene.getEngine().getDeltaTime());
+          test.heap=Math.max(test.heap,performance.memory?.usedJSHeapSize||0);
+        });
+        return desk;
+      };
+      api=v;
+    }});
+  });
+  await page.goto(pathToFileURL(path.resolve(__dirname,"../index.html")).href);
+  await page.waitForFunction(()=>window.probe && probe.args.agents.every(a=>a.operator));
+  await page.waitForTimeout(450);
+  assert.equal(await page.evaluate(()=>[...document.querySelectorAll(".controls-group button,.stream-head button")]
+    .every(b=>b.getBoundingClientRect().right<=innerWidth+1 && b.getBoundingClientRect().left>=0)),true);
+  return page;
+}
+async function capture(page,tag) {
+  if(evidence) await page.screenshot({path:path.join(evidence,tag+".jpg"),quality:87});
+}
+async function run(browser,width,height) {
+  const page=await open(browser,width,height);
+  await page.click("#team");
+  const until=async(phase,progress=0)=>page.waitForFunction(([phase,p])=>
+    [...probe.desk.active.values()].some(l=>l.job.id==="evt-1" && l.phase===phase &&
+      (!p || l.core.snapshot()?.progress>=p)),[phase,progress],{timeout:27000});
+  await until("flight",.23);
+  await capture(page,width+"-throw");
+  await until("absorb");
+  await capture(page,width+"-catch");
+  await until("inspect",.29);
+  await capture(page,width+"-inspect");
+  await page.waitForFunction(()=>!probe.desk.busy,null,{timeout:50000});
+  const report=await page.evaluate(()=>{
+    const {desk,times,phases,ids,max,min,errors,peaks,heap}=probe;
+    const sorted=times.slice().sort((a,b)=>a-b);
+    return {metrics:desk.metrics,phases,ids,max,min,errors,peaks,heap,
+      frames:times.length,fps:1000*times.length/times.reduce((s,x)=>s+x,0),
+      p95:sorted[Math.ceil(.95*sorted.length)-1],quality:document.getElementById("btnQuality").textContent};
+  });
+  console.log(width,JSON.stringify(report));
+  assert.deepEqual(page.errors,[]);
+  assert.deepEqual(report.errors,[]);
+  assert.equal(report.metrics.completed,2);
+  assert.equal(report.metrics.recovered,0);
+  assert.equal(report.peaks,2);
+  assert.ok(report.min>=.685);
+  assert.ok(report.max<.035);
+  assert.deepEqual(Object.values(report.ids["evt-1"]),["momentum","market","risk"]);
+  assert.deepEqual(Object.values(report.ids["evt-2"]),["risk"]);
+  for(const id of ["evt-1","evt-2"]) for(const phase of ["pickup","flight","absorb","inspect","docked"])
+    assert.ok(report.phases[id][phase]);
+  await page.click("#overview");
+  await page.click(".agent-row");
+  await page.click("#overview");
+  await page.click("#btnQuality");
+  await page.check("#reduce");
+  await page.click("#btnRisk");
+  assert.ok(await page.evaluate(()=>!probe.desk.busy && document.getElementById("logList").innerText.includes("text only")));
+  assert.deepEqual(page.errors,[]);
+  await page.close();
+}
+
+async function faults(browser) {
+  const page=await open(browser,390,844);
+  await page.click("#team");
+  await page.waitForFunction(()=>probe.desk.active.size===2);
+  await capture(page,"parallel");
+  await page.click("#cancelRelay");
+  await page.waitForFunction(()=>!probe.desk.busy);
+  assert.equal(await page.evaluate(()=>probe.desk.metrics.recovered),2);
+  await page.click("#btnRisk");
+  // Displace the loaded GLB hand, not the catch target or the core's verdict.
+  await page.waitForFunction(()=>[...probe.desk.active.values()].some(l=>l.phase==="flight"));
+  await page.evaluate(()=>{
+    const hand=probe.args.agents.find(a=>a.id==="amethyst").operator.joint.RightHand;
+    hand.position.x+=.4;
+  });
+  await page.waitForFunction(()=>!probe.desk.busy);
+  assert.ok(await page.evaluate(()=>document.getElementById("logList").innerText.includes("missed-catch")));
+  await page.evaluate(()=>{
+    probe.args.agents.find(a=>a.id==="amethyst").operator.joint.RightHand.position.x-=.4;
+  });
+  await page.click("#btnRisk");
+  await page.waitForFunction(()=>probe.desk.active.size===1);
+  await page.evaluate(()=>{
+    const now=performance.now.bind(performance);
+    performance.now=()=>now()+23000;
+    // Poll before Babylon sees the synthetic gap so lease expiry wins the race.
+    probe.desk.before();
+    const lane=[...probe.desk.active.values()][0];
+    if (lane.phase!=="return" || lane.reason!=="lease-timeout") throw Error("lost timed-out lease");
+  });
+  await page.waitForFunction(()=>!probe.desk.busy);
+  assert.ok(await page.evaluate(()=>document.getElementById("logList").innerText.includes("lease-timeout")));
+  await page.click("#btnRisk");
+  await page.waitForFunction(()=>probe.desk.active.size===1);
+  await page.evaluate(()=>{
+    Object.defineProperty(document,"hidden",{value:true});
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  assert.ok(await page.evaluate(()=>!probe.desk.busy && !probe.args.agents.some(a=>a.relay) &&
+    !probe.args.scene.meshes.some(m=>m.metadata?.eventId)));
+  assert.deepEqual(page.errors,[]);
+  await page.close();
+  console.log("Cancel, displaced wrist, lease expiry and hidden-page checks passed.");
+}
+
+async function interaction(browser) {
+  const page=await open(browser,390,844);
+  await page.click("#team");
+  await page.waitForFunction(()=>[...probe.desk.active.values()].some(l=>
+    l.job.id==="evt-1" && l.phase==="inspect" && l.core.snapshot().progress>.33));
+  const target=await page.evaluate(()=>{
+    const l=[...probe.desk.active.values()].find(l=>l.job.id==="evt-1");
+    const scene=probe.args.scene,engine=scene.getEngine();
+    const layer=scene.getMeshByName(l.slot.tile.name.replace("-signal","-layer0"));
+    const v=scene.activeCamera.viewport.toGlobal(engine.getRenderWidth(),engine.getRenderHeight());
+    const p=BABYLON.Vector3.Project(layer.getAbsolutePosition(),BABYLON.Matrix.Identity(),
+      scene.getTransformMatrix(),v);
+    return {x:p.x*innerWidth/engine.getRenderWidth(),y:p.y*innerHeight/engine.getRenderHeight()};
+  });
+  await page.touchscreen.tap(target.x,target.y);
+  await page.waitForFunction(()=>[...probe.desk.active.values()].some(l=>l.slot.pinned()),null,{timeout:1700});
+  await page.waitForTimeout(1100);
+  assert.ok(await page.evaluate(()=>[...probe.desk.active.values()].some(l=>l.phase==="inspect" && l.slot.pinned())));
+  await page.waitForFunction(()=>[...probe.desk.active.values()].some(l=>l.phase==="docked" && l.job.id==="evt-1"));
+  // A cancel after contact must stop at Market, with no next hop.
+  await page.evaluate(()=>document.getElementById("cancelRelay").click());
+  await page.waitForFunction(()=>!probe.desk.busy);
+  assert.deepEqual(await page.evaluate(()=>probe.desk.metrics.last),
+    {id:"evt-1",status:"stopped-after-dock",station:"market",hops:1});
+  await page.setViewportSize({width:844,height:390});
+  await page.click("#overview");
+  await page.waitForTimeout(200);
+  assert.ok(await page.evaluate(()=>[...document.querySelectorAll(".controls-group button")].every(b=>
+    b.getBoundingClientRect().right<=innerWidth+1)));
+  const burst=await page.evaluate(()=>{
+    const sim={id:"burst",type:"risk.alert",mode:"simulation",payload:{riskLevel:.8}};
+    const first=probe.desk.enqueue(sim),duplicate=probe.desk.enqueue(sim);
+    const live=probe.desk.enqueue({...sim,id:"bad",mode:"live"});
+    for(let i=0;i<24;i++) document.getElementById("btnMomentum").click();
+    return {first,duplicate,live,jobs:probe.desk.jobs.size};
+  });
+  assert.deepEqual(burst,{first:true,duplicate:false,live:false,jobs:8});
+  await page.waitForFunction(()=>probe.desk.active.size===2);
+  await page.evaluate(()=>document.getElementById("cancelRelay").click());
+  await page.waitForFunction(()=>!probe.desk.busy);
+  assert.deepEqual(await page.evaluate(()=>probe.errors),[]);
+  assert.deepEqual(page.errors,[]);
+  await page.close();
+  console.log("Chart tap, late cancel, landscape, burst limit and duplicate checks passed.");
+}
+
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,
+    args:["--enable-unsafe-swiftshader","--enable-precise-memory-info"]});
+  try {
+    for(const width of [390,1200]) await run(browser,width,width===390 ? 844 : 760);
+    await faults(browser);
+    await interaction(browser);
+  } finally {await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -78,6 +78,7 @@
     }
     input[type="file"] { display: none; }
   </style>
+  <link rel="stylesheet" href="./living/desk.css">
 </head>
 <body>
   <canvas id="renderCanvas" aria-label="Oracle X Living Desk 3D Command Center"></canvas>
@@ -90,11 +91,14 @@
 
   <div class="hud-top">
     <div class="badge-group">
-      <div class="pill sim-badge">SIMULATION ONLY • READ-ONLY</div>
+      <strong class="brand">ORACLE <em>X</em></strong>
+      <div class="pill sim-badge">SIMULATION ONLY · READ-ONLY</div>
       <button class="btn" id="overview">Overview</button>
-      <div class="pill" id="perfPill">FPS: -- | p95: --ms | Draws: --</div>
+
     </div>
     <div class="controls-group">
+      <button class="btn team" id="team">Team relay</button>
+      <button class="btn" id="cancelRelay" disabled>Cancel</button>
       <button class="btn btn-red" id="btnMomentum">Sim Momentum</button>
       <button class="btn btn-green" id="btnRisk">Sim Risk Alert</button>
       <button class="btn btn-cyan" id="btnQuality">Quality: Auto</button>
@@ -103,21 +107,36 @@
     </div>
   </div>
 
+  <div class="stream">
+    <div class="stream-head">
+      <button class="btn" id="watch">Track relay</button>
+      <label><input type="checkbox" id="auto" checked> Auto</label>
+      <label><input type="checkbox" id="reduce"> Less motion</label>
+    </div>
+    <div id="lanes" role="status"></div>
+  </div>
   <div class="hud-bottom">
     <div class="card" aria-label="Agent Status">
       <h3>Tap to follow <a style="float:right;color:inherit" href="./rig-lab/?operator">Rig Lab ↗</a></h3>
       <div id="agentList"></div>
     </div>
     <div class="card" aria-label="Activity Log">
-      <h3>Event &amp; Blackboard Log</h3>
+      <h3>Activity · simulation</h3>
       <div id="logList"></div>
     </div>
   </div>
 
+  <div id="perfPill"></div>
   <script src="https://cdn.babylonjs.com/babylon.js"></script>
   <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
   <script src="./rig-lab/rig-lab-core.js"></script>
   <script src="./operator-rig.js"></script>
+  <script src="./behaviors/operator-personalities.js"></script>
+  <script src="./handoffs/handoff-core.js"></script>
+  <script src="./coordination/relay-coordinator.js"></script>
+  <script src="./living/pose.js"></script>
+  <script src="./living/hologram.js"></script>
+  <script src="./living/relays.js"></script>
   <script>
   (() => {
     "use strict";
@@ -150,9 +169,11 @@
           logMsg("Security", "Rejected invalid or non-simulation event.");
           return false;
         }
-        if (seenEventIds.has(evt.id)) return false;
+        if ((evt.type==="market.signal" || evt.type==="scenario.update") && !Number.isFinite(evt.payload?.score)) return false;
+        if (evt.type==="risk.alert" && !Number.isFinite(evt.payload?.riskLevel)) return false;
+        if (typeof evt.id!=="string" || !/^[a-zA-Z0-9_.-]{1,96}$/.test(evt.id) || seenEventIds.has(evt.id)) return false;
         seenEventIds.add(evt.id);
-        if (seenEventIds.size > 200) seenEventIds.clear();
+        if (seenEventIds.size > 1024) seenEventIds.delete(seenEventIds.values().next().value);
         this.listeners.forEach(fn => fn(evt));
         return true;
       }
@@ -170,7 +191,7 @@
 
     const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
     const engine = new BABYLON.Engine(canvas, true, { preserveDrawingBuffer: false, stencil: false, powerPreference: "high-performance" });
-    let qualityMode = isMobile ? "Mobile" : "Desktop";
+    let qualityMode = isMobile || matchMedia("(pointer: coarse)").matches ? "Mobile" : "Desktop";
 
     function applyQuality(mode) {
       qualityMode = mode;
@@ -198,13 +219,14 @@
     camera.wheelPrecision = 30;
     camera.pinchPrecision = 40;
 
-    let following = null;
+    let following = null, watching = false;
     function followRadius() {
       return Math.max(3.65, 3 * canvas.clientHeight / canvas.clientWidth,
         canvas.clientHeight <= 520 ? 5 : 0);
     }
     function frameView(target, angle, tilt, radius) {
       following = null;
+      watching = false;
       document.getElementById("loadLabel").textContent = "Load GLB · Emerald";
       camera.inertialAlphaOffset = camera.inertialBetaOffset = camera.inertialRadiusOffset = 0;
       camera.inertialPanningX = camera.inertialPanningY = 0;
@@ -548,6 +570,9 @@
         this.colorHex = cfg.color;
         this.homeStationId = cfg.homeStationId;
         this.speed = cfg.speed;
+        this.personality = OperatorPersonalities.create(cfg.id, 871 + cfg.id.charCodeAt(0));
+        this.pulse = null;
+        this.loading = true;
 
         // HFSM State
         this.state = "idle";
@@ -656,7 +681,7 @@
 
       // Utility Scheduler (called at ~3 Hz)
       decideNextTask(allStations) {
-        if (this.state !== "idle") return;
+        if (this.state !== "idle" || this.relayPending || this.relay) return;
         if (this.stateTimer > 0 && !this.pendingStation) return;
 
         let chosen = this.pendingStation;
@@ -668,7 +693,7 @@
         } else {
           let bestScore = -Infinity;
           for (const st of allStations) {
-            if (st.requestedBy || st.reservedBy) continue;
+            if (st.requestedBy || st.reservedBy || st.relayPending) continue;
             const dist = BABYLON.Vector3.Distance(this.root.position, st.standPos);
             const relevance = st.id === this.homeStationId ? 0.55 : 0.25;
             const repPenalty = this.recentStations.includes(st.id) ? 0.45 : 0;
@@ -707,21 +732,24 @@
         let gazeYaw = 0;
         this.shoulderR.rotation.y = 0;
 
-        if (this.state === "depart" || (this.state === "navigate" && this.targetStation)) {
+        if (this.relay || this.state === "depart" || (this.state === "navigate" && this.targetStation)) {
           const departing = this.state === "depart";
-          const goal = departing ? this.exitPos : this.targetStation.standPos;
+          const goal = this.relay?.goal || (departing ? this.exitPos : this.targetStation.standPos);
           const toGoal = goal.subtract(this.root.position);
           toGoal.y = 0;
           const dist = toGoal.length();
 
-          if (departing && (dist < 0.16 || this.stateTimer <= 0)) {
+          if (this.relay && dist < .012) {
+            const turn = angleDelta(this.root.rotation.y,this.relay.yaw);
+            this.root.rotation.y += Math.max(-5*dt, Math.min(5*dt,turn));
+          } else if (departing && (dist < 0.16 || this.stateTimer <= 0)) {
             this.exitPos = null;
             this.state = "idle";
             this.stateTimer = 1 + Math.random() * 2.2;
-          } else if (dist < 0.035) {
+          } else if (!this.relay && dist < 0.035) {
             this.state = "orient";
             this.stateTimer = 0.78;
-          } else if (this.stateTimer <= 0) {
+          } else if (!this.relay && this.stateTimer <= 0) {
             logMsg(this.name, "Path blocked. Releasing " + this.targetStation.label + ".");
             this.releaseStation();
             this.state = "idle";
@@ -739,6 +767,7 @@
               if (d > 0.001 && d < 1.1) sep.addInPlace(diff.normalize().scale((1.1 - d) * 1.4));
             }
 
+            DeskPose.avoid(this,allAgents,dir,sep);
             // Do not let repulsion cancel all forward progress in a narrow aisle.
             if (sep.length() > 0.8) sep.normalize().scaleInPlace(0.8);
             const path = dir.add(sep).normalize();
@@ -746,13 +775,15 @@
             const turn = angleDelta(this.root.rotation.y, desiredYaw);
             this.root.rotation.y += Math.max(-5 * dt, Math.min(5 * dt, turn));
             gazeYaw = Math.max(-0.48, Math.min(0.48, turn));
-            const targetSpeed = Math.min(this.speed, Math.sqrt(6 * dist)) * Math.max(0, Math.cos(turn));
+            const hurry = this.relay && dist > .5;
+            const targetSpeed = Math.min(hurry ? this.speed*1.65 : this.speed, Math.sqrt(6 * dist)) * Math.max(0, Math.cos(turn));
             this.strideSpeed += Math.max(-5 * dt, Math.min(3.8 * dt, targetSpeed - this.strideSpeed));
             const speed = Math.min(this.strideSpeed, dist / Math.max(dt, 0.001));
             vx = path.x * speed;
             vz = path.z * speed;
             this.root.position.x += vx * dt;
             this.root.position.z += vz * dt;
+            DeskPose.constrain(this,allAgents,stations);
             remaining = Math.max(0, dist - speed * dt);
           }
         } else if (this.state === "orient" && this.targetStation) {
@@ -782,12 +813,23 @@
         const ceiling = this.gait.update(dt, this.root.position, yaw, vx, vz, remaining);
         const [left, right] = this.gait.feet;
         const stride = (left.x - right.x) * Math.sin(yaw) + (left.z - right.z) * Math.cos(yaw);
-        const swing = Math.max(-0.38, Math.min(0.38, stride * 0.72));
+        const running=smooth((this.strideSpeed-1.45)/.8);
+        const swing = Math.max(-.55, Math.min(.55, stride * (.72+.4*running)));
         const blend = 1 - Math.exp(-13 * dt);
         const ease = BABYLON.Scalar.Lerp;
+        // Acknowledge a passing colleague without turning the feet.
+        if (this.state==="idle" && !relays.reduced) {
+          const other=allAgents.find(b=>b!==this && b.strideSpeed>.3 &&
+            BABYLON.Vector3.DistanceSquared(this.root.position,b.root.position)<2.25);
+          if (other) gazeYaw=Math.max(-.52,Math.min(.52,angleDelta(yaw,DeskPose.bearing(this,other.root.position))));
+        }
+        const gesture = this.gesture = this.personality.update(dt, {
+          state:this.relay ? "reach" : this.state, event:this.pulse, reducedMotion:relays.reduced
+        });
+        this.pulse = null;
         this.breath += dt * 1.8;
         const lift = left.y + right.y - 2 * ANKLE;
-        const height = 0.933 + 0.005 * Math.sin(this.breath) + lift * 0.23;
+        const height = 0.933 + gesture.breathOffset + 0.005 * Math.sin(this.breath) + lift * 0.23;
         this.pelvis.position.y = Math.min(ceiling, ease(this.pelvis.position.y, height, blend));
         for (let i = 0; i < 2; i++) {
           const foot = this.gait.feet[i], shadow = this.shadows[i];
@@ -798,11 +840,11 @@
           const size = Math.max(.4,1-4*(foot.y-ANKLE));
           shadow.scaling.set(.113*size,.196*size,1);
         }
-        this.armL.rotation.x = ease(this.armL.rotation.x, swing, blend);
+        this.armL.rotation.x = ease(this.armL.rotation.x, swing + gesture.leftArmPitch, blend);
         this.upperArmR.rotation.x = ease(this.upperArmR.rotation.x, -swing, blend);
         this.forearmR.rotation.x = ease(this.forearmR.rotation.x, -0.15 - 0.09 * this.strideSpeed, blend);
-        this.head.rotation.y = ease(this.head.rotation.y, gazeYaw, blend);
-        this.head.rotation.x = ease(this.head.rotation.x, this.state === "reach" ? 0.23 : 0, blend);
+        this.head.rotation.y = ease(this.head.rotation.y, gazeYaw + gesture.lookYaw, blend);
+        this.head.rotation.x = ease(this.head.rotation.x, this.state === "reach" ? 0.23 : gesture.lookPitch, blend);
 
         if (this.state === "reach" && this.targetStation) {
           transferSignal(this, this.targetStation, 2.6 - this.stateTimer);
@@ -830,6 +872,7 @@
       const asset = await BABYLON.SceneLoader.LoadAssetContainerAsync("", file, scene, null, ".glb");
       try {
         if (ticket !== agent.ticket) return asset.dispose();
+        if (agent.relay && localFile) throw Error("Wait for the relay to finish before swapping rigs.");
         for (const group of [...asset.animationGroups]) {
           group.stop();
           group.dispose();
@@ -857,10 +900,12 @@
           const p = agent.root.position;
           joint.Hips.position.set(p.x,agent.pelvis.position.y+lift,p.z);
           const facing = rotate("Hips",agent.root.rotation.y,0);
+          rotate("Spine",0,.13*smooth((agent.strideSpeed-1.45)/.8));
+          rotate("RightHand",0,0);
           rotate("Head",agent.head.rotation.y,agent.head.rotation.x);
           if (joint.Visor) joint.Visor.scaling.y = agent.visor.scaling.y;
           rotate("LeftUpperArm",0,agent.armL.rotation.x);
-          rotate("LeftForearm",0,-0.15-0.09*agent.strideSpeed);
+          rotate("LeftForearm",0,-0.15-0.09*agent.strideSpeed+(agent.gesture?.leftElbowPitch || 0));
           rotate("RightUpperArm",agent.shoulderR.rotation.y,agent.upperArmR.rotation.x);
           rotate("RightForearm",0,agent.forearmR.rotation.x);
           roll("LeftUpperArm",-spread);
@@ -899,24 +944,28 @@
       equip(agent).catch(error => {
         console.warn("Operator load failed",error);
         logMsg(agent.name,"Using basic rig.");
-      });
+      }).finally(()=>{ agent.loading=false; });
     }
 
+    const relays = DeskRelays.create({scene,agents,stations,solve:armAngles,log:logMsg});
     // Subscribe Agents to Simulated Event Bus
     eventBus.on(evt => {
       if (evt.type === "market.signal") {
-        const ruby = agents.find(a => a.id === "ruby");
+
         const station = stations.find(s => s.id === "momentum");
-        ruby.requestVisit(station);
+
         station.pushSample(evt.payload.score * 100);
         logMsg("Oracle-Sim", `Momentum signal ${evt.payload.symbol} (${(evt.payload.score * 100).toFixed(0)}%) → Ruby`);
       } else if (evt.type === "risk.alert") {
-        const emerald = agents.find(a => a.id === "emerald");
+
         const station = stations.find(s => s.id === "risk");
-        emerald.requestVisit(station);
+
         station.pushSample(evt.payload.riskLevel * 100);
         logMsg("Oracle-Sim", `Risk alert (${evt.payload.reason}) → Emerald`);
+      } else if (evt.type==="scenario.update") {
+        stations.find(s=>s.id==="scenario").pushSample(evt.payload.score*100);
       }
+      relays.enqueue(evt);
     });
 
     // =========================================================================
@@ -975,7 +1024,51 @@
     document.getElementById("btnRisk").onclick = () => {
       eventBus.emit({ version: 1, id: `evt-${evtCounter++}`, type: "risk.alert", mode: "simulation", payload: { reason: "Simulated volatility spike", riskLevel: 0.75 + Math.random() * 0.2 } });
     };
+    const ui = id=>document.getElementById(id);
+    let nextAuto = performance.now()+2800, autoIndex=0, adaptive=true;
+    function team() {
+      eventBus.emit({version:1,id:"evt-"+evtCounter++,type:"market.signal",mode:"simulation",
+        payload:{symbol:"SIM-SOL",score:.82+Math.random()*.16}});
+      ui("btnRisk").click();
+    }
+    function watch() {
+      if (relays.reduced) return;
+      frameView(camera.target.clone(),camera.alpha,camera.beta,camera.radius);
+      watching=true;
+    }
+    ui("watch").onclick=()=>watching ? ui("overview").click() : watch();
+    ui("team").onclick=()=>{ team(); watch(); };
+    ui("cancelRelay").onclick=()=>{
+      relays.stop();
+      nextAuto=performance.now()+30000;
+    };
+    function less(value) {
+      ui("reduce").checked=value;
+      relays.mode(value);
+      if(value) {
+        ui("overview").click();
+        for (const a of agents) {
+          a.releaseStation(); a.state="idle"; a.strideSpeed=0;
+        }
+      }
+      ui("watch").disabled=value;
+    }
+    less(relays.reduced);
+    ui("reduce").onchange=e=>less(e.target.checked);
+    relays.prefers.addEventListener?.("change",e=>less(e.matches));
+    ui("auto").onchange=()=>{nextAuto=performance.now()+1000;};
+    function intention(now) {
+      if (now<nextAuto || relays.busy || !ui("auto").checked || relays.reduced ||
+          agents.some(a=>a.loading)) return;
+      if (autoIndex%3===0) team();
+      else if (autoIndex%3===1) eventBus.emit({version:1,id:"evt-"+evtCounter++,
+        type:"scenario.update",mode:"simulation",payload:{score:Math.random()*.6+.2}});
+      else ui("btnMomentum").click();
+      autoIndex++;
+      nextAuto=now+38000;
+    }
     document.getElementById("btnQuality").onclick = () => {
+      adaptive=false;
       const order = ["Mobile", "Desktop", "Low"];
       applyQuality(order[(order.indexOf(qualityMode) + 1) % order.length]);
     };
@@ -985,7 +1078,9 @@
     scene.onBeforeRenderObservable.add(() => {
       for (const station of stations) {
         let blocked = false;
-        if (following) {
+        if (watching && relays.active.size) {
+          blocked=true;
+        } else if (following) {
           const p = following.root.position, eye = camera.position, st = station.root.position;
           const dx = eye.x-p.x, dz = eye.z-p.z;
           const x = st.x-p.x, z = st.z-p.z;
@@ -1019,19 +1114,49 @@
     let uiAcc = 0;
     let paused = false;
 
-    document.addEventListener("visibilitychange", () => { paused = document.hidden; });
+    document.addEventListener("visibilitychange", () => {
+      paused = document.hidden;
+      if(paused) relays.stop("hidden",true);
+    });
+    let qualityAt=performance.now()+5000;
+    function followRelay(dt) {
+      const l=[...relays.active.values()].find(l=>l.job.kind==="market.signal") || relays.active.values().next().value;
+      if (!l || !watching) return;
+      const p=l.source.standPos, q=l.dest.standPos;
+      const w=1-Math.exp(-4*dt);
+      const focus=BABYLON.Vector3.Center(p,q);
+      focus.y=1.21;
+      const angle=Math.hypot(focus.x,focus.z)>.1 ? Math.atan2(focus.z,focus.x) :
+        Math.atan2(q.x-p.x,p.z-q.z)+.42;
+      const radius=Math.max(4.8,4.55*canvas.clientHeight/canvas.clientWidth);
+      camera.alpha+=angleDelta(camera.alpha,angle)*w;
+      BABYLON.Vector3.LerpToRef(camera.target,focus,w,camera.target);
+      camera.beta+=(1.34-camera.beta)*w;
+      camera.radius+=(radius-camera.radius)*w;
+    }
 
     engine.runRenderLoop(() => {
       if (paused) return;
-      const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
+      const raw = engine.getDeltaTime()/1000;
+      const now=performance.now();
+      if(raw>.25 && relays.active.size) relays.stop("frame gap");
+      const dt = Math.min(raw,.1);
+      intention(now);
+      relays.before();
 
       schedulerAcc += dt;
       if (schedulerAcc >= 0.33) {
         schedulerAcc = 0;
-        agents.forEach(a => a.decideNextTask(stations));
+        if(!relays.reduced) agents.forEach(a => a.decideNextTask(stations));
       }
 
-      agents.forEach(a => a.update(dt, agents));
+      // Substep locomotion and IK on slow frames. Only render the final pose.
+      const steps = Math.max(1,Math.ceil(dt/.05));
+      for(let i=0;i<steps;i++) {
+        agents.forEach(a=>a.update(dt/steps,agents));
+        relays.update(dt/steps);
+      }
+      followRelay(dt);
       if (following) {
         const p = following.root.position;
         const target = camera.target;
@@ -1045,17 +1170,31 @@
       if (frameTimes.length > 60) frameTimes.shift();
 
       uiAcc += dt;
-      if (uiAcc >= 0.5) {
+      if (uiAcc >= 0.16) {
         uiAcc = 0;
         const sorted = [...frameTimes].sort((a, b) => a - b);
         const p95 = sorted[Math.floor(sorted.length * 0.95)] || 0;
-        perfPill.textContent = `FPS: ${engine.getFps().toFixed(0)} | p95: ${p95.toFixed(1)}ms | Meshes: ${scene.getActiveMeshes().length}`;
+        if(adaptive && now>qualityAt && frameTimes.length>=30 && p95>43 && qualityMode!=="Low") {
+          applyQuality(qualityMode==="Desktop" ? "Mobile" : "Low");
+          qualityAt=now+6000;
+        }
+        const memory=performance.memory;
+        const ms=relays.metrics.latency;
+        perfPill.textContent=[engine.getFps().toFixed(0)+" FPS","p95 "+p95.toFixed(0)+" ms",
+          memory ? Math.round(memory.usedJSHeapSize/1048576)+" MiB JS" : "Heap n/a",
+          ms ? "Last task "+(ms/1000).toFixed(1)+" s" : "Simulation"].join("  ·  ");
+        ui("watch").textContent=watching ? "Exit tracking" : "Track relay";
+        ui("cancelRelay").disabled=!relays.busy;
+        const lines=[...relays.active.values()].map(l=>
+          l.job.id+"   "+l.a.name+" → "+l.b.name+"   ·   "+(l.slot.pinned() && l.phase==="inspect" ? "held" : l.phase));
+        ui("lanes").textContent=lines.join("\n") || (relays.reduced ? "Text only" :
+          relays.busy ? "Waiting for operators" : "Desk available");
         agents.forEach((a,i) => {
           const station = a.targetStation || a.pendingStation;
           const state = a.pendingStation && a.state === "idle" ? "waiting" : a.state;
           const action = state === "reach" && station.transfer !== "ready" ? station.transfer : state;
           const status = station ? `${action} → ${station.label}` : state;
-          rows[i].lastElementChild.textContent = status;
+          rows[i].lastElementChild.textContent = a.relay?.action || status;
           rows[i].setAttribute("aria-pressed", String(following === a));
         });
       }

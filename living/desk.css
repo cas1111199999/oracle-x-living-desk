@@ -1,0 +1,51 @@
+.brand {font-size:15px; letter-spacing:.15em; margin-right:8px}
+.brand em {color:#64f6d3; font-style:normal}
+.badge-group {gap:9px}
+.hud-top {top:14px; left:16px; right:16px}
+.btn,.card,.pill,.stream-head,#lanes {background:rgba(10,20,36,.91); border-color:#29415b}
+.btn {min-height:36px}
+.btn:disabled {opacity:.5; cursor:default}
+.btn:hover:enabled,.btn:focus-visible {border-color:#69e1fa}
+.team {background:#6cefd6; color:#05211f}
+.stream {position:fixed; top:65px;left:16px;z-index:8;pointer-events:none}
+.stream-head,#lanes {font-size:12px; border-radius:9px; color:#c8d9ef;display:flex; align-items:center; gap:14px}
+.stream-head {pointer-events:auto; padding-right:10px}
+.stream-head label {display:flex;align-items:center;gap:5px;min-height:36px}
+input {accent-color:#5cf3d6}
+#lanes {margin-top:5px;padding:7px 11px; white-space:pre; color:#8decdb; line-height:1.55}
+#perfPill {position:fixed;left:16px;bottom:6px;color:#9cb4cb;font:11px monospace;pointer-events:none}
+.hud-bottom {bottom:26px;left:16px;right:16px; grid-template-columns:minmax(260px,350px) minmax(300px,425px);justify-content:space-between}
+.card {padding:11px 14px;border:1px solid #233c57}
+.agent-row {min-height:24px;align-items:center}
+.agent-row span+span {color:#90caed}
+@media(max-width:1020px) {
+  .stream {top:104px}
+  .hud-top {gap:6px}
+}
+@media(max-width:720px),(pointer:coarse) {
+  .hud-top {inset:7px 9px auto}
+  .badge-group {width:100%;gap:5px}
+  .brand {font-size:12px;margin:0}
+  .sim-badge {font-size:9px;padding:6px}
+  .controls-group {grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+  .btn {min-height:37px;padding:4px;font-size:11px}
+  .stream {top:136px;left:9px;right:9px}
+  .stream-head {gap:12px;background:transparent}
+  .stream-head .btn {padding:4px 10px}
+  #lanes {background:none;margin:0;padding:1px 0;font-size:11px}
+  .hud-bottom {grid-template-columns:1fr;bottom:max(24px,env(safe-area-inset-bottom));left:9px;right:9px;gap:5px}
+  .card {padding:7px 9px;max-height:125px}
+  .card:last-child {max-height:76px}
+  .agent-row {min-height:23px}
+  #perfPill {font-size:10px;left:10px}
+}
+@media(max-height:550px) {
+  .brand,.sim-badge,.card:last-child {display:none}
+  .hud-top {flex-wrap:nowrap}
+  .badge-group {width:auto}
+  .controls-group {display:flex}
+  .btn {padding:4px 6px; min-height:30px}
+  .stream {top:45px;right:auto}
+  .hud-bottom {width:245px; bottom:21px; grid-template-columns:1fr}
+  .card {max-height:90px}
+}
