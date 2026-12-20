@@ -3,6 +3,7 @@
 <style>body{background:#0b1220;color:#e2e8f0;font:15px system-ui;margin:12px}canvas{width:100%;height:60vh;touch-action:none}button,input{margin:8px 0;max-width:100%}pre{white-space:pre-wrap}</style>
 <h1>Private character importer</h1><p>Choose a local GLB or FBX. Files remain in this browser. No upload.</p>
 <input id="file" type="file" accept=".glb,.fbx"><button id="export" disabled>Export GLB</button><pre id="status" role="status">Loading renderer…</pre><canvas id="view"></canvas>
+<script src="../rig-lab-core.js"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <script type="module">
 import * as T from 'three';
@@ -10,6 +11,11 @@ import {FBXLoader} from 'three/addons/loaders/FBXLoader.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+const manager=new T.LoadingManager();
+manager.setURLModifier(url=>{
+  if (!/^(?:data:|blob:)/i.test(url)) throw Error('Only embedded resources are supported.');
+  return url;
+});
 const file=document.querySelector('#file'),status=document.querySelector('#status'),button=document.querySelector('#export'),canvas=document.querySelector('#view');
 const renderer=new T.WebGLRenderer({canvas,antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
 const scene=new T.Scene();scene.background=new T.Color(0x101827);
@@ -19,11 +25,16 @@ const light=new T.DirectionalLight(0xffffff,2);light.position.set(3,5,4);scene.a
 let model=null,clips=[],generation=0,mixer=null;const clock=new T.Clock();
 function dispose(root){const resources=new Set();root.traverse(o=>{if(o.geometry)resources.add(o.geometry);for(const m of [].concat(o.material||[])){resources.add(m);for(const v of Object.values(m))if(v?.isTexture)resources.add(v)}if(o.skeleton)resources.add(o.skeleton)});for(const r of resources)r.dispose?.()}
 file.onchange=async()=>{const f=file.files[0];if(!f)return;const token=++generation;button.disabled=true;status.textContent='Reading '+f.name;let next;
-try{const data=await f.arrayBuffer();let animations;if(/\.fbx$/i.test(f.name)){next=new FBXLoader().parse(data,'');animations=next.animations||[]}else if(/\.glb$/i.test(f.name)){const gltf=await new GLTFLoader().parseAsync(data,'');next=gltf.scene;animations=gltf.animations}else throw Error('Unsupported format');
+try{
+if(f.size>64*1024*1024)throw Error('Model exceeds 64 MiB');
+const data=await f.arrayBuffer();let animations;if(/\.fbx$/i.test(f.name)){next=new FBXLoader(manager).parse(data,'');animations=next.animations||[]}else if(/\.glb$/i.test(f.name)){
+const check=RigLabCore.validateGlbBuffer(data);
+if(!check.ok)throw Error(check.error);
+const gltf=await new GLTFLoader(manager).parseAsync(data,'');next=gltf.scene;animations=gltf.animations}else throw Error('Unsupported format');
 if(token!==generation){dispose(next);return}const bounds=new T.Box3().setFromObject(next),size=bounds.getSize(new T.Vector3()),center=bounds.getCenter(new T.Vector3());const extent=Math.max(size.x,size.y,size.z);if(!Number.isFinite(extent)||extent<=0)throw Error('Invalid bounds');
 if(model){mixer?.stopAllAction();mixer?.uncacheRoot(model);scene.remove(model);dispose(model)}model=next;clips=animations;scene.add(model);controls.target.copy(center);camera.position.copy(center).add(new T.Vector3(.7,.35,1.7).multiplyScalar(extent));camera.near=extent/1000;camera.far=extent*100;camera.updateProjectionMatrix();controls.update();
 const bones=new Set();let meshes=0;model.traverse(o=>{if(o.isSkinnedMesh){meshes++;o.skeleton.bones.forEach(b=>bones.add(b))}});mixer=new T.AnimationMixer(model);if(clips.length)mixer.clipAction(clips[0]).play();status.textContent=f.name+' | '+meshes+' skinned meshes | '+bones.size+' bones | '+clips.length+' clips. External textures are not resolved in this prototype.';button.disabled=false;
-}catch(e){if(next&&next!==model)dispose(next);if(token===generation){status.textContent=String(e);button.disabled=!model}}};
+}catch(e){if(next&&next!==model)dispose(next);if(token===generation){status.textContent=String(e);button.disabled=true}}};
 button.onclick=async()=>{if(!model)return;button.disabled=true;file.disabled=true;try{mixer?.stopAllAction();const data=await new GLTFExporter().parseAsync(model,{binary:true,animations:clips});const url=URL.createObjectURL(new Blob([data],{type:'model/gltf-binary'}));const a=document.createElement('a');a.href=url;a.download='oracle-character.glb';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);status.textContent+=' | Export generated; re-import to verify.'}catch(e){status.textContent=String(e)}finally{button.disabled=false;file.disabled=false}};
 renderer.setAnimationLoop(()=>{const w=canvas.clientWidth,h=canvas.clientHeight;if(w&&h){renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}mixer?.update(Math.min(clock.getDelta(),.05));renderer.render(scene,camera)});status.textContent='Choose a local model.';
 </script></html>

@@ -59,7 +59,26 @@ async function open(browser,width,height) {
       api=v;
     }});
   });
-  await page.goto(pathToFileURL(path.resolve(__dirname,"../index.html")).href);
+  // Test a separately assembled, private static build with the same assertions.
+  // Intercept its traffic in process so models never leave this machine.
+  if (process.env.DESK_STATIC_DIR) {
+    if (process.env.GITHUB_ACTIONS) throw Error("Keep private models out of CI artifacts");
+    const root=path.resolve(process.env.DESK_STATIC_DIR);
+    await page.route("**/*",r=>{
+      const url=new URL(r.request().url());
+      if(url.origin!=="https://desk.test")return r.abort();
+      const file=path.resolve(root,"."+decodeURIComponent(url.pathname==="/" ? "/index.html" : url.pathname));
+      return file.startsWith(root+path.sep) ? r.fulfill({path:file}) : r.abort();
+    });
+    await page.goto("https://desk.test/");
+    await page.waitForFunction(()=>window.probe && probe.args.agents.every(a=>!a.loading && a.operator));
+    const looks=await page.evaluate(()=>probe.args.agents.map(a=>({
+      valid:a.look===window.deskDefaults[a.id] && a.operator.local,
+      bones:a.operator.asset.skeletons[0].bones.length
+    })));
+    assert.ok(looks.length===4 && looks.every(l=>l.valid && l.bones>15));
+    console.log("Prepared joint counts",looks.map(l=>l.bones));
+  } else await page.goto(pathToFileURL(path.resolve(__dirname,"../index.html")).href);
   await page.waitForFunction(()=>window.probe && probe.args.agents.every(a=>a.operator));
   await page.waitForTimeout(450);
   assert.equal(await page.evaluate(()=>[...document.querySelectorAll(".controls-group button,.stream-head button")]
@@ -110,6 +129,34 @@ async function run(browser,width,height) {
   assert.ok(await page.evaluate(()=>!probe.desk.busy && document.getElementById("logList").innerText.includes("text only")));
   assert.deepEqual(page.errors,[]);
   await page.close();
+}
+
+async function wardrobe(browser) {
+  const page=await open(browser,390,844);
+  await page.check("#reduce");
+  await page.click("#openRoster");
+  const target=await page.inputValue("#targetAgent");
+  const identity=()=>page.evaluate(id=>{
+    const a=probe.args.agents.find(a=>a.id===id);
+    return [a.name,a.role];
+  },target);
+  const initial=await identity();
+  const buttons=page.locator("#looks button"),count=await buttons.count();
+  assert.ok(count>0);
+  for(let i=0;i<count;i++){
+    const b=buttons.nth(i), key=await b.getAttribute("data-key");
+    await b.click();
+    await page.waitForFunction(([id,key])=>{
+      const a=probe.args.agents.find(a=>a.id===id);
+      return !a.pendingLook && !a.loading && a.look===key &&
+        a.operator.local===(key!=="standard") && !!a.operator.joint.RightHand;
+    },[target,key]);
+    assert.deepEqual(await identity(),initial);
+  }
+  await page.click("#closeRoster");
+  assert.deepEqual(page.errors,[]);
+  await page.close();
+  console.log("Wardrobe choices verified, including fallback",count);
 }
 
 async function faults(browser) {
@@ -210,5 +257,6 @@ async function interaction(browser) {
     for(const width of [390,1200]) await run(browser,width,width===390 ? 844 : 760);
     await faults(browser);
     await interaction(browser);
+    await wardrobe(browser);
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
