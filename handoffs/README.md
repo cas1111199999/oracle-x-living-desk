@@ -1,0 +1,10 @@
+# Cooperative Handoff Lab
+
+Separate simulation-only experiment for Noel's requested toss/catch/inspect behavior. Open `handoffs/index.html` on a static server. No network, external packages, trading APIs, or model assets. The 2D proxy illustrates the state machine, not final character animation.
+
+## Integration contract
+Load handoff-core.js (CommonJS or window.OracleHandoffs), create one controller per isolated transfer lane. Call start with {id, mode:'simulation', from, to, release, catch, inspect, dock}; coordinates are [x,y,z] in meters. Reserve both agents and the original signal in the main scheduler before starting. The controller accepts one in-flight job and rejects duplicate completed IDs within a bounded 512-ID cache; the parent scheduler remains authoritative for global deduplication and reservations. Call update(dtSeconds,{receiverPalm:[x,y,z]}) with the measured world-space palm anchor after IK. snapshot returns visual targets and ownership. Do not use the receiver target itself as proof of contact in production. The 2D demo uses a synthetic palm anchor deliberately. On docked/recovered event, release reservations and reconcile the same original event ID. Cancellation restores logical ownership to the sender; a real renderer should animate safe recovery or use a visibly labeled fallback. No order or execution events are produced.
+
+Phases: anticipate -> flight -> absorb -> inspect -> dock. Ballistic-style arc is deterministic, not rigid-body simulation. Static catch target requires receiver alignment before start. Miss tolerance 0.12 m; distances 0.25–6 m; frame gaps over 250 ms recover instead of skipping catch. No dynamic obstacle avoidance, collision physics, full-body IK, real GLB testing, mobile browser validation or main scene integration in this PR. These are next integration steps. Use reduced-motion fallback in parent scheduler.
+
+Test: `node --test handoffs/tests/handoff.test.cjs`. The same assertion function was executed in a JS runtime before committing; full Node/browser suite not run here. Rollback: revert this isolated directory; no main scene changes.
