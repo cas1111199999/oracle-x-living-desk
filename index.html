@@ -147,6 +147,7 @@
 
   <div id="filmBar" hidden>
     <div><span class="brand">ORACLE <em>X</em></span> <small>SIMULATION</small></div>
+    <button class="btn" id="portrait" aria-pressed="false" hidden>Close-up</button>
     <button class="btn" id="leaveCinema">Exit cinema</button>
   </div>
   <div id="filmCaption" hidden></div>
@@ -162,6 +163,7 @@
 <script src="./living/strides.js"></script>
 <script src="./living/stride.js"></script>
 <script src="./living/idle.js"></script>
+<script src="./living/presence.js"></script>
 <script src="./living/expression.js"></script>
 <script src="./living/deck.js"></script>
 <script src="./living/pose.js"></script>
@@ -221,7 +223,7 @@
     }
 
     const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-    const engine = new BABYLON.Engine(canvas, location.hash==="#msaa", { preserveDrawingBuffer: false, stencil: false, powerPreference: "high-performance" });
+    const engine = new BABYLON.Engine(canvas, location.hash==="#msaa", { preserveDrawingBuffer: false, stencil: false, powerPreference: "default" });
     let qualityMode = isMobile || matchMedia("(pointer: coarse)").matches ? "Mobile" : "Desktop";
 
     function applyQuality(mode) {
@@ -867,9 +869,11 @@
         const blend = 1 - Math.exp(-13 * dt);
         const ease = BABYLON.Scalar.Lerp;
         // Acknowledge a passing colleague without turning the feet.
+        this.attention=null;
         if (this.state==="idle" && !relays.reduced) {
           const other=allAgents.find(b=>b!==this && b.strideSpeed>.3 &&
             BABYLON.Vector3.DistanceSquared(this.root.position,b.root.position)<2.25);
+          if(other)this.attention=other.operator?.joint.Head.getAbsolutePosition();
           if (other) gazeYaw=Math.max(-.52,Math.min(.52,angleDelta(yaw,DeskPose.bearing(this,other.root.position))));
         }
         if(this===following && cinema && !this.relay && this.state==="idle"){
@@ -1117,13 +1121,24 @@
       nextAuto=performance.now()+30000;
     };
     const portRings=scene.meshes.filter(m=>/^(source|dock)_/.test(m.name));
-    let cinema=false;
+    let cinema=false,portrait=false;
+    const normalNear=camera.minZ,normalBeta=camera.upperBetaLimit;
+    function frameFace(on){
+      portrait=!!(on&&cinema&&following);
+      ui("portrait").hidden=!cinema||!following;
+      ui("portrait").setAttribute("aria-pressed",String(portrait));
+      ui("portrait").textContent=portrait?"Full body":"Close-up";
+      camera.lowerRadiusLimit=portrait?.45:cinema?1.25:2.8;
+      camera.upperBetaLimit=portrait?1.65:normalBeta;
+      camera.minZ=portrait?.035:normalNear;
+    }
+    ui("portrait").onclick=()=>frameFace(!portrait);
     function setCinema(on){
       cinema=on && !relays.reduced;
       document.body.classList.toggle('cinematic',cinema);
       ui('filmBar').hidden=ui('filmCaption').hidden=!cinema;
       for(const ring of portRings)ring.isVisible=!cinema;
-      camera.lowerRadiusLimit=cinema?1.25:2.8;
+      frameFace(false);
       if(cinema){
         if(!following) {
           if(!relays.busy) team();
@@ -1232,8 +1247,33 @@
       const l=[...relays.active.values()].find(l=>l.job.kind==="market.signal") || relays.active.values().next().value;
       if(cinema&&following) {
         caption(following.name+"   /   "+following.role);
+        if(portrait){
+          // Frame the linked head after IK. Don't change gaze, time or custody
+          // to suit the camera. A short near plane keeps facial detail visible.
+          const head=following.operator?.joint.Head||following.head;
+          head.computeWorldMatrix(true);
+          const p=head.getAbsolutePosition(),w=1-Math.exp(-7*dt);
+          const target=camera.target;
+          const k=1-Math.exp(-18*dt);
+          target.x+=(p.x-target.x)*k;
+          target.z+=(p.z-target.z)*k;
+          target.y+=(p.y-.022-target.y)*w;
+          const holding=following.state==="reach"||
+            (following.relay&&following.relay.action!=="approach"&&following.relay.action!=="docked");
+          const angle=Math.PI/2-following.root.rotation.y+(holding?.88:.18);
+          camera.alpha+=angleDelta(camera.alpha,angle)*w;
+          camera.beta+=(1.52-camera.beta)*w;
+          const radius=holding?Math.max(.98,.54*canvas.clientHeight/canvas.clientWidth):
+            Math.max(.62,.355*canvas.clientHeight/canvas.clientWidth);
+          camera.radius+=(radius-camera.radius)*w;
+          return;
+        }
+        // Keep a three-quarter view while the receiver raises the signal.
+        // During the turn to the dock a slow frontal orbit hides the face.
+        const handling=following.relay&&following.relay.action!=="approach";
         const w=1-Math.exp(-4*dt);
-        camera.alpha+=angleDelta(camera.alpha,Math.PI/2-following.root.rotation.y+.39)*w;
+        const angle=Math.PI/2-following.root.rotation.y+(handling?.76:.39);
+        camera.alpha+=angleDelta(camera.alpha,angle)*(handling?1-Math.exp(-9*dt):w);
         camera.beta+=(1.46-camera.beta)*w;
         const walk=following.state==="navigate"||following.state==="depart"||following.relay;
         const aspect=canvas.clientHeight/canvas.clientWidth;
@@ -1317,7 +1357,7 @@
         for(const agent of agents) agent.operator?.expression?.step(dt/steps,relays.reduced);
       }
       followRelay(dt);
-      if (following) {
+      if (following && !portrait) {
         const p = following.root.position;
         const target = camera.target;
         const w = 1 - Math.exp(-10*dt);
@@ -1372,7 +1412,7 @@
       engine.resize();
       const nextRadius = overviewRadius();
       camera.upperRadiusLimit = Math.max(16, nextRadius);
-      if (following) camera.radius = followRadius();
+      if (following && !cinema) camera.radius = followRadius();
       else if (Math.abs(camera.radius - fittedRadius) < 0.01) camera.radius = nextRadius;
       fittedRadius = nextRadius;
     });

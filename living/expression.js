@@ -48,15 +48,31 @@
         hands.push({digits,twists,clavicle:j["src_clavicle_"+key],upper:j[side+"UpperArm"],
           hand:j[side+"Hand"],thumb:j["src_thumb_02_"+key],sign:side==="Left"?-1:1});
         const eye=j["src_"+key+"_eye_ball"],lid=j["src_"+key+"_eye_blink"];
-        if(eye)eyes.push({eye,lid,home:lid?.position.y});
+        if(eye){
+          const lower=j["src_"+key+"_eye_lower"],brow=j["src_"+key+"_brow"];
+          eyes.push({eye,lid,lower,brow,top:lid?.position.clone(),bottom:lower?.position.clone(),rest:brow?.position.y});
+        }
         continue;
       }
       if(j[side+'Eye'])eyes.push({eye:j[side+'Eye'],lid:j[side+'Lid']});
       hands.push({base:j[side+'Curl'],tip:j[side+'Tips'],thumb:j[side+'Thumb'],sign:side==='Left'?-1:1});
     }
-    let yaw=agent.root.rotation.y, speed=0,turn=0, tail=0,velocity=0,drag=0,dragRate=0;
-    let grip=.15, blink=1.2+Math.random()*3,eyeX=0,eyeY=0;
+    const gaze=DeskPresence.eyes(agent.id),recover=DeskPresence.recovery(j,Q);
+    const trailing=DeskPresence.spring(11),lateral=DeskPresence.spring(10);
+    let yaw=agent.root.rotation.y,speed=0,turn=0,grip=.15;
     const inverse=new BABYLON.Matrix(), v=V.Zero();
+    // Calibrate the sightline from the two real linked eye pivots. Different
+    // costumes can be several centimetres apart even under the same driver.
+    const origin=V.Zero();
+    if(eyes.length){
+      j.Head.computeWorldMatrix(true).invertToRef(inverse);
+      for(const {eye} of eyes){
+        eye.computeWorldMatrix(true);
+        V.TransformCoordinatesToRef(eye.getAbsolutePosition(),inverse,v);
+        origin.addInPlace(v);
+      }
+      origin.scaleInPlace(1/eyes.length);
+    }
     const spin=(bone,y,x,z)=>Q.RotationYawPitchRollToRef(y,x,z,bone.rotationQuaternion ||= Q.Identity());
     function step(dt,reduced) {
       const r=agent.relay||agent.visualReach, current=agent.root.rotation.y;
@@ -69,11 +85,10 @@
       // Damped springs get a bounded impulse on braking and catch recoil.
       const tug=(r?.recoil||0);
       const wind=clamp(.11*speed+.018*accel+.10*tug,.29);
-      velocity+=dt*(96*(wind-tail)-15*velocity);
-      tail=clamp(tail+velocity*dt,.30);
-      dragRate+=dt*(85*(.034*turn-drag)-13*dragRate);
-      drag=clamp(drag+dragRate*dt,.24);
-      if(reduced)tail=drag=turn=velocity=dragRate=0;
+      if(reduced)turn=0;
+      const tail=trailing(wind,dt,reduced),drag=lateral(.034*turn,dt,reduced);
+      const action=r?.action||(r?"reach":agent.state);
+      recover(dt,!!r&&action!=="return",reduced);
       if(j.HairFall)spin(j.HairFall,-drag,tail,.4*drag);
       if(j.Hem)spin(j.Hem,-.52*drag,.62*tail,.33*drag);
       if(native){
@@ -109,26 +124,35 @@
         spin(h.thumb,-h.sign*.28*f,.26*f,0);
       }
       if(!eyes.length)return;
-      const focus=r?.focus;
+      const focus=r?.focus||agent.attention;
       let x=0,y=0;
       if(focus&&!reduced){
         j.Head.computeWorldMatrix(true).invertToRef(inverse);
         V.TransformCoordinatesToRef(focus,inverse,v);
-        x=clamp(Math.atan2(v.x,Math.max(.04,v.z)),.26);
-        y=clamp(-Math.atan2(v.y-.045,Math.max(.04,Math.hypot(v.x,v.z))),.21);
+        v.subtractInPlace(origin);
+        x=clamp(Math.atan2(v.x,Math.max(.04,v.z)),.28);
+        y=clamp(-Math.atan2(v.y,Math.max(.04,Math.hypot(v.x,v.z))),.225);
       }
-      eyeX+=fast*(x-eyeX);eyeY+=fast*(y-eyeY);
-      if(!reduced)blink-=dt;
-      if(blink<-.2)blink=2.4+Math.random()*3.1;
-      const close=reduced||r?.action==='flight'||r?.action==='absorb' ? 0 :
-          Math.max(0,1-Math.abs(blink)/.114);
-      for(const {eye,lid,home} of eyes){
-        spin(eye,eyeX,eyeY,0);
-        if(native){if(lid)lid.position.y=home-.009*close;}
-        else lid.scaling.y=1-.92*close;
+      gaze.step(dt,x,y,action,turn,reduced);
+      const {close}=gaze;
+      for(const {eye,lid,lower,brow,top,bottom,rest} of eyes){
+        spin(eye,gaze.x,gaze.y,0);
+        if(!native){if(lid)lid.scaling.y=1-.92*close;continue;}
+        // Small arc over the eye surface. Each update starts from bind
+        // coordinates so blinks never accumulate a permanent offset.
+        const gap=top&&bottom?clamp(Math.max(.006,top.y-bottom.y),.015):.012;
+        if(lid){
+          lid.position.y=top.y-gap*(.78*close+.49*gaze.y*(1-close));
+          lid.position.z=top.z+.0015*Math.sin(Math.PI*close)+.001*close;
+        }
+        if(lower){
+          lower.position.y=bottom.y+gap*(.22*close-.24*gaze.y*(1-close));
+          lower.position.z=bottom.z+.001*close;
+        }
+        if(brow)brow.position.y=rest+.0019*gaze.brow-.0005*close;
       }
     }
-    return {step,socket,twist,measure};
+    return {step,socket,twist,measure,gaze};
   }
   root.DeskExpression={bind};
 })(globalThis);

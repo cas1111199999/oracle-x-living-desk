@@ -130,11 +130,18 @@ async function convert(input,dir,output) {
     const pbr={metallicFactor:0,roughnessFactor:.76,baseColorFactor:[...(mat.tint||[1,1,1]),1]};
     const surface={name,doubleSided:true,pbrMetallicRoughness:pbr};
     if(fs.existsSync(tex)){
-      const key=JSON.stringify([file,mat.mask]);
+      const key=JSON.stringify([file,mat.mask,mat.channel,mat.irisRadius]);
       if(!byFile.has(key)){
         const rgb=sharp(tex).resize({width:768,height:768,fit:'inside',withoutEnlargement:true}).removeAlpha();
         let bytes,mimeType;
-        if(mat.mask){
+        if(mat.irisRadius!==undefined){
+          if(mat.mask)throw Error('Use a separate material for the eyelid overlay');
+          const size=512,raw={width:size,height:size,channels:3};
+          const source=await sharp(tex).resize(size,size,{fit:'fill'}).toColourspace('srgb').removeAlpha().raw().toBuffer();
+          const pixels=require('./iris.cjs').irisAtlas(source,size,mat.irisRadius);
+          bytes=await sharp(pixels,{raw}).png().toBuffer();
+          mimeType='image/png';
+        }else if(mat.mask){
           if(path.basename(mat.mask)!==mat.mask)throw Error('Unexpected mask path');
           const {data,info:{width,height}}=await rgb.png().toBuffer({resolveWithObject:true});
           const alpha=await sharp(path.join(dir,mat.mask)).resize(width,height,{fit:'fill'})
@@ -165,7 +172,8 @@ async function convert(input,dir,output) {
     }
     let ix=Uint32Array.from(read(pr.indices,1));
     if(ix.length>1350){
-      const ratio=/Head|Eyes/.test(name)?.39:.15;
+      const ratio=mat.keepRatio??(/Head|Eyes/.test(name)?.39:.15);
+      if(!Number.isFinite(ratio)||ratio<.05||ratio>1)throw Error('Invalid mesh ratio');
       [ix]=MeshoptSimplifier.simplifyWithAttributes(ix,ps,3,uv,2,[.2,.2],null,Math.floor(ix.length*ratio/3)*3,.018,['Permissive','Prune']);
     }
     const keep=[...new Set(ix)],remap=new Map(keep.map((v,i)=>[v,i]));

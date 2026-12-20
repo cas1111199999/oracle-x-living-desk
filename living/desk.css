@@ -52,7 +52,15 @@ input {accent-color:#5cf3d6}
 .cinematic :is(.hud-top,.stream,.hud-bottom,#perfPill){display:none}
 #filmBar:not([hidden]) {position:fixed;top:max(14px,env(safe-area-inset-top));left:4vw;right:4vw;display:flex;justify-content:space-between;align-items:center;color:#ecf7ff;pointer-events:none}
 #filmBar small {color:#f4bf6a;font-size:10px;letter-spacing:.12em}
-#leaveCinema {pointer-events:auto;background:#0a1521cf}
+#filmBar .btn {pointer-events:auto;background:#0a1521df;min-height:42px}
+#portrait {margin-left:auto;margin-right:8px}
+#portrait[hidden] {display:none}
+#portrait[aria-pressed=true] {border-color:#60ffde;color:#adfff0}
+@media(max-width:480px){
+  #filmBar .brand {display:block}
+  #filmBar .btn {padding:6px 9px;font-size:12px}
+  #filmCaption:not([hidden]) {font-size:11px}
+}
 #filmCaption:not([hidden]) {position:fixed;bottom:max(24px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:#050c19bd;padding:10px 18px;border:1px solid #284559;border-radius:30px;font-size:12px;letter-spacing:.055em;white-space:pre;color:#b0ffef;pointer-events:none}
 @media(max-width:440px){.stream-head{gap:7px;padding:0;font-size:11px}.stream-head .btn{padding:3px 7px}.stream-head label{gap:3px}}
 @media(max-width:350px){.stream-head{gap:4px}.stream-head .btn{font-size:10px;padding:2px}.stream-head label{font-size:10px}}

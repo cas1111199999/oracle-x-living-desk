@@ -51,6 +51,13 @@ async function open(browser,width,height) {
         };
         args.scene.onAfterRenderObservable.add(()=>{
           if(!desk.busy) return;
+          for(const agent of args.agents){
+            const view=agent.operator?.expression?.gaze;
+            if(!view)continue;
+            if(![view.x,view.y,view.brow,view.close].every(Number.isFinite))test.errors.push("invalid gaze");
+            if(["anticipate","flight","absorb"].includes(agent.relay?.action)&&view.close)
+              test.errors.push("blink during catch");
+          }
           test.times.push(args.scene.getEngine().getDeltaTime());
           test.heap=Math.max(test.heap,performance.memory?.usedJSHeapSize||0);
         });
@@ -135,6 +142,22 @@ async function wardrobe(browser) {
   const page=await open(browser,390,844);
   await page.check("#reduce");
   const checked=await page.evaluate(()=>{
+    // Exercise Babylon's actual slerp implementation across the q/-q seam.
+    const Q=BABYLON.Quaternion,rig={};
+    const names=["Head","LeftUpperArm","LeftForearm","RightUpperArm","RightForearm","RightHand"];
+    for(const name of names)rig[name]={rotationQuaternion:Q.Identity()};
+    const recover=DeskPresence.recovery(rig,Q);
+    const set=q=>{for(const name of names)rig[name].rotationQuaternion.copyFrom(q);};
+    const hand=rig.RightHand.rotationQuaternion;
+    const pose=Q.RotationYawPitchRoll(.8,-1,.4);
+    set(pose);recover(.02,true,false);
+    set(pose.scale(-1));recover(.02,true,false);
+    set(Q.Identity());recover(.02,false,false);
+    if(!(Math.abs(Q.Dot(hand,pose))>.999))throw Error("Release snapped or spun");
+    set(pose);recover(.02,true,false);
+    if(Math.abs(Q.Dot(hand,pose))<.999999)throw Error("Reacquired contact delayed");
+    for(let i=0;i<18;i++){set(Q.Identity());recover(.02,false,false);}
+    if(hand.w!==1)throw Error("Residual correction");
     // Sample without advancing the simulation or mutating active joints.
     let count=0;
     for(const clip of Object.values(window.deskIdles || {})) {
@@ -167,6 +190,12 @@ async function wardrobe(browser) {
     return [a.name,a.role];
   },target);
   const initial=await identity();
+  const counts=()=>page.evaluate(()=>{
+    const s=probe.args.scene;
+    return [s.skeletons.length,s.meshes.length,s.materials.length,s.textures.length,
+      s.transformNodes.length,s.animationGroups.length];
+  });
+  const base=await counts();
   const styles=["cool","brisk","strut"];
   if(await page.evaluate(()=>!!window.deskLocomotion))styles.push("game");
   for(const style of styles){
@@ -185,13 +214,35 @@ async function wardrobe(browser) {
         !!a.operator.idle===!!window.deskIdles?.[key];
     },[target,key]);
     assert.deepEqual(await identity(),initial);
+    assert.equal((await counts())[0],base[0],"A replaced skeleton stayed in the scene");
   }
+  // Return to exactly the starting roster before comparing owned resources.
+  await page.locator('#looks [data-key="'+(await page.evaluate(id=>window.deskDefaults?.[id]||"standard",target))+'"]').click();
+  await page.waitForFunction(id=>{
+    const a=probe.args.agents.find(a=>a.id===id);
+    return !a.loading&&!a.pendingLook&&a.look===(window.deskDefaults?.[id]||"standard");
+  },target);
+  const after=await counts();
+  console.log("Scene resources",base,after);
+  assert.deepEqual(after,base);
   await page.click("#closeRoster");
   await page.uncheck("#reduce");
   await page.click("#openRoster");
   await page.click("#lookFollow");
   assert.ok(await page.isVisible("#leaveCinema"));
+  await page.click("#portrait");
+  await page.waitForFunction(()=>probe.args.scene.activeCamera.radius<.9);
+  assert.ok(await page.evaluate(()=>{
+    const c=probe.args.scene.activeCamera;
+    return c.minZ<.1&&[...document.querySelectorAll("#filmBar button")].every(b=>
+      b.getBoundingClientRect().left>=0&&b.getBoundingClientRect().right<=innerWidth+1);
+  }));
+  await capture(page,"portrait");
+  await page.click("#portrait");
+  await page.waitForFunction(()=>probe.args.scene.activeCamera.radius>2);
+  await page.click("#portrait");
   await page.click("#leaveCinema");
+  assert.ok(await page.evaluate(()=>probe.args.scene.activeCamera.lowerRadiusLimit===2.8));
   assert.deepEqual(page.errors,[]);
   await page.close();
   console.log("Wardrobe choices verified, including fallback",count);
