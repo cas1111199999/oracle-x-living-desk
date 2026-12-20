@@ -45,8 +45,11 @@
     const cache=new Map(),say=s=>ui('lookStatus').textContent=s;
     const current=()=>agents.find(a=>a.id===select.value);
     for(const a of agents)select.add(new Option(a.name+" · "+a.role,a.id));
+    const style=ui("walkStyle");
+    style.onchange=()=>{current().walkStyle=style.value;};
     function render(){
       const a=current();
+      style.value=a.walkStyle;
       for(const button of grid.children)button.setAttribute('aria-pressed',String(button.dataset.key===(a.pendingLook||a.look)));
     }
     function add(row){

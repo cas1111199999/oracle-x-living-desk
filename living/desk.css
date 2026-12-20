@@ -85,3 +85,8 @@ input {accent-color:#5cf3d6}
 #looks img{display:block;object-fit:cover;width:100%;height:118px;margin-bottom:7px}
 #looks button{overflow-wrap:anywhere}
 #wardrobe a{color:#83d9fb;font-size:13px}
+#wardrobe .walkStyle{display:flex;gap:12px;align-items:center;font-size:14px;margin:6px 0}
+#walkStyle{border:1px solid #47647d;border-radius:8px;background:#15273c;color:#fff;padding:8px;flex:1;font-size:16px}
+#walkStyle{min-width:0;width:auto}
+#lookFollow{min-width:76px;font-size:14px}
+@media(max-height:500px){#wardrobe .wardrobeHead{position:static}}

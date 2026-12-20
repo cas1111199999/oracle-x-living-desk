@@ -167,6 +167,10 @@ async function wardrobe(browser) {
     return [a.name,a.role];
   },target);
   const initial=await identity();
+  for(const style of ["cool","brisk","strut"]){
+    await page.selectOption("#walkStyle",style);
+    assert.equal(await page.evaluate(id=>probe.args.agents.find(a=>a.id===id).walkStyle,target),style);
+  }
   const buttons=page.locator("#looks button"),count=await buttons.count();
   assert.ok(count>0);
   for(let i=0;i<count;i++){
@@ -181,6 +185,11 @@ async function wardrobe(browser) {
     assert.deepEqual(await identity(),initial);
   }
   await page.click("#closeRoster");
+  await page.uncheck("#reduce");
+  await page.click("#openRoster");
+  await page.click("#lookFollow");
+  assert.ok(await page.isVisible("#leaveCinema"));
+  await page.click("#leaveCinema");
   assert.deepEqual(page.errors,[]);
   await page.close();
   console.log("Wardrobe choices verified, including fallback",count);

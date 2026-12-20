@@ -87,6 +87,10 @@
     <h2 id="wtitle">Wardrobe</h2>
     <label for="targetAgent">Choose operator</label>
     <select id="targetAgent"></select>
+    <label class="walkStyle">Walk
+      <select id="walkStyle"><option value="strut">Runway</option><option value="cool">Relaxed</option><option value="brisk">Brisk</option></select>
+      <button class="btn btn-cyan" type="button" id="lookFollow">Follow</button>
+    </label>
     <div id="lookStatus" role="status">Choose a character for this operator.</div>
   </div>
   <div id="looks"></div>
@@ -155,7 +159,9 @@
 <script src="./handoffs/handoff-core.js"></script>
 <script src="./coordination/relay-coordinator.js"></script>
 <script src="./character-handoff.js"></script>
-<script src="./living/idle.js"></script>
+<script src="./living/strides.js"></script>
+<script src="./living/stride.js"></script>
+<script src="./living/idle.js"></script></script>
 <script src="./living/expression.js"></script>
 <script src="./living/deck.js"></script>
 <script src="./living/pose.js"></script>
@@ -265,15 +271,15 @@
 
     // Key / Fill / Rim Lighting
     const hemi = new BABYLON.HemisphericLight("fill", new BABYLON.Vector3(0, 1, 0), scene);
-    hemi.intensity = 0.55;
-    hemi.groundColor = new BABYLON.Color3(0.04, 0.06, 0.12);
+    hemi.intensity = .72;
+    hemi.groundColor = new BABYLON.Color3(0.22, 0.16, 0.26);
 
     const keyLight = new BABYLON.DirectionalLight("key", new BABYLON.Vector3(-0.6, -1, -0.5), scene);
-    keyLight.intensity = 1.1;
-    keyLight.diffuse = new BABYLON.Color3(0.85, 0.93, 1.0);
+    keyLight.intensity = 1.36;
+    keyLight.diffuse = new BABYLON.Color3(1.0, 0.89, 0.81);
 
     const rimLight = new BABYLON.PointLight("rim", new BABYLON.Vector3(0, 3.5, -4), scene);
-    rimLight.intensity = 1.4;
+    rimLight.intensity = 4.6;
     rimLight.diffuse = new BABYLON.Color3(0.22, 0.74, 0.97);
 
     // Command Deck Floor
@@ -479,7 +485,7 @@
         this.next = 0;
       }
 
-      update(dt, root, yaw, vx, vz, remaining) {
+      update(dt, root, yaw, vx, vz, remaining, narrow=0) {
         const speed = Math.hypot(vx, vz);
         const cos = Math.cos(yaw), sin = Math.sin(yaw);
         for (const foot of this.feet) {
@@ -493,7 +499,7 @@
             const error = Math.hypot(foot.hipX - foot.x, foot.hipZ - foot.z);
             if (error < 0.042 && Math.abs(angleDelta(foot.yaw, yaw)) < 0.24) continue;
             this.swing = { foot, x: foot.x, z: foot.z, yaw: foot.yaw, elapsed: 0,
-              duration: speed < 0.22 ? 0.18 : Math.min(0.32, 0.43 / speed) };
+              duration: speed < 0.22 ? 0.18 : narrow ? Math.min(.465,.54/speed) : Math.min(0.32, 0.43 / speed) };
             this.next = 1 - i;
             break;
           }
@@ -509,7 +515,8 @@
           const weight = t * t * (3 - 2 * t);
           // Predict a half stride beyond landing. Shorten it as the agent brakes.
           const lead = Math.min(step.duration * (1.56 - t), remaining / Math.max(speed, 0.001));
-          const tx = foot.hipX + vx * lead, tz = foot.hipZ + vz * lead;
+          const inset=foot.side*narrow*Math.min(1,speed*1.4,remaining*3);
+          const tx = foot.hipX + vx * lead - cos*inset, tz = foot.hipZ + vz * lead + sin*inset;
           foot.x = step.x + (tx - step.x) * weight;
           foot.z = step.z + (tz - step.z) * weight;
           foot.yaw = lerpAngle(step.yaw, yaw, weight);
@@ -674,6 +681,8 @@
         this.armL.material = bodyMat;
 
         this.shadows = ["L","R"].map(s => contactShadow(this.id+s));
+        this.motion=DeskStride.bind(this.id);
+        this.walkStyle=this.id==="emerald"?"cool":"strut";
         this.gait = new FootPlanner(spawn, this.root.rotation.y);
         this.legs = [-1, 1].map(side => buildLeg(this.id + "_" + side, bodyMat, accentMat));
       }
@@ -796,7 +805,9 @@
             this.root.rotation.y += Math.max(-5 * dt, Math.min(5 * dt, turn));
             gazeYaw = Math.max(-0.48, Math.min(0.48, turn));
             const hurry = this.relay && dist > .5;
-            const targetSpeed = Math.min(hurry ? this.speed*1.65 : this.speed, Math.sqrt(6 * dist)) * Math.max(0, Math.cos(turn));
+            const pace=this.operator?.local&&!this.relay&&this.walkStyle!=="brisk"
+              ? (this.walkStyle==="cool"?1.24:1.04)+(this.speed-1.5)*.3 : this.speed;
+            const targetSpeed = Math.min(hurry ? this.speed*1.65 : pace, Math.sqrt(6 * dist)) * Math.max(0, Math.cos(turn));
             this.strideSpeed += Math.max(-5 * dt, Math.min(3.8 * dt, targetSpeed - this.strideSpeed));
             const speed = Math.min(this.strideSpeed, dist / Math.max(dt, 0.001));
             vx = path.x * speed;
@@ -830,7 +841,21 @@
 
         if (!remaining) this.strideSpeed = 0;
         const yaw = this.root.rotation.y;
-        const ceiling = this.gait.update(dt, this.root.position, yaw, vx, vz, remaining);
+        const narrow=this.operator?.local && !relays.reduced ? .03+.034*this.motion.style : 0;
+        let ceiling = this.gait.update(dt, this.root.position, yaw, vx, vz, remaining,narrow);
+        const m=this.motion.step(dt,this,relays.reduced);
+        const pos=this.root.position;
+        // Derive both hip sockets from the same pelvis rotation used by the skin.
+        m.x=pos.x+Math.cos(yaw)*m.shift;
+        m.z=pos.z-Math.sin(yaw)*m.shift;
+        for(const f of this.gait.feet){
+          const lateral=f.side*HIP*Math.cos(m.roll);
+          f.hipX=m.x+lateral*Math.cos(yaw+m.twist);
+          f.hipZ=m.z-lateral*Math.sin(yaw+m.twist);
+          f.rise=f.side*HIP*Math.sin(m.roll);
+          const dist2=(f.hipX-f.x)**2+(f.hipZ-f.z)**2;
+          ceiling=Math.min(ceiling,f.y-f.rise+Math.sqrt(Math.max(0,(2*SEGMENT-.003)**2-dist2)));
+        }
         const [left, right] = this.gait.feet;
         const stride = (left.x - right.x) * Math.sin(yaw) + (left.z - right.z) * Math.cos(yaw);
         const running=smooth((this.strideSpeed-1.45)/.8);
@@ -843,17 +868,21 @@
             BABYLON.Vector3.DistanceSquared(this.root.position,b.root.position)<2.25);
           if (other) gazeYaw=Math.max(-.52,Math.min(.52,angleDelta(yaw,DeskPose.bearing(this,other.root.position))));
         }
+        if(this===following && cinema && !this.relay && this.state==="idle"){
+          const look=angleDelta(yaw,DeskPose.bearing(this,camera.position));
+          gazeYaw+=Math.max(-.34,Math.min(.34,look))*(.65+.25*Math.sin(this.motion.clock*1.8));
+        }
         const gesture = this.gesture = this.personality.update(dt, {
           state:this.relay ? "reach" : this.state, event:this.pulse, reducedMotion:relays.reduced
         });
         this.pulse = null;
         this.breath += dt * 1.8;
         const lift = left.y + right.y - 2 * ANKLE;
-        const height = 0.933 + gesture.breathOffset + 0.005 * Math.sin(this.breath) + lift * 0.23;
+        const height = 0.933 + m.lift + gesture.breathOffset + 0.005 * Math.sin(this.breath) + lift * 0.23;
         this.pelvis.position.y = Math.min(ceiling, ease(this.pelvis.position.y, height, blend));
         for (let i = 0; i < 2; i++) {
           const foot = this.gait.feet[i], shadow = this.shadows[i];
-          poseLeg(this.legs[i], foot, this.pelvis.position.y, yaw);
+          poseLeg(this.legs[i], foot, this.pelvis.position.y+foot.rise, yaw);
           const boot = this.legs[i].boot;
           shadow.position.set(boot.position.x,.003,boot.position.z);
           shadow.rotation.y = foot.yaw;
@@ -918,34 +947,53 @@
             Q.RotationYawPitchRoll(0,0,angle).multiplyToRef(q,q);
           }
         };
-        const rotate = (name,yaw,pitch) => {
+        const rotate = (name,yaw,pitch,bank=0) => {
           const q = joint[name].rotationQuaternion ||= Q.Identity();
-          Q.RotationYawPitchRollToRef(yaw,pitch,0,q);
+          Q.RotationYawPitchRollToRef(yaw,pitch,bank,q);
           return q;
         };
         const sync = () => {
           const p = agent.root.position;
-          joint.Hips.position.set(p.x,agent.pelvis.position.y+lift,p.z);
-          const facing = rotate("Hips",agent.root.rotation.y,0);
-          rotate("Spine",0,.13*smooth((agent.strideSpeed-1.45)/.8));
-          rotate("RightHand",0,0);
-          rotate("Head",agent.head.rotation.y,agent.head.rotation.x);
+          const m=agent.motion, v=m.values;
+          const ready=localFile && m.x!=null, stance=ready?m.side:0;
+          joint.Hips.position.set(ready?m.x:p.x,agent.pelvis.position.y+lift,ready?m.z:p.z);
+          const facing=Q.RotationYawPitchRoll(agent.root.rotation.y,0,0);
+          const pelvis=rotate("Hips",agent.root.rotation.y+(ready?m.twist:0),0,ready?m.roll:0);
+          rotate("Spine",ready?m.chestYaw-m.twist:0,.13*smooth((agent.strideSpeed-1.45)/.8)-.04*Math.abs(stance),
+            ready?m.chestRoll-m.roll:0);
+          rotate("RightHand",-.13*stance,.12*stance,.09*stance);
+          rotate("LeftHand",.13*stance,-.08*stance,.08*stance);
+          rotate("Head",agent.head.rotation.y-(ready?m.chestYaw*.68:0),agent.head.rotation.x+.04*Math.abs(stance),
+            ready?m.tilt-m.chestRoll:0);
           if (joint.Visor) joint.Visor.scaling.y = agent.visor.scaling.y;
-          rotate("LeftUpperArm",0,agent.armL.rotation.x);
-          rotate("LeftForearm",0,-0.15-0.09*agent.strideSpeed+(agent.gesture?.leftElbowPitch || 0));
-          rotate("RightUpperArm",agent.shoulderR.rotation.y,agent.upperArmR.rotation.x);
-          rotate("RightForearm",0,agent.forearmR.rotation.x);
-          roll("LeftUpperArm",-spread);
+          const w=ready?m.walk:0;
+          rotate("LeftUpperArm",.12*stance,agent.armL.rotation.x*(1-.72*w)+v[6]+.17*stance);
+          rotate("LeftForearm",0,-0.15-0.09*agent.strideSpeed+(agent.gesture?.leftElbowPitch || 0)-v[7]-.17*Math.max(0,stance));
+          rotate("RightUpperArm",agent.shoulderR.rotation.y-.12*stance,agent.upperArmR.rotation.x*(1-.72*w)+v[8]-.17*stance);
+          rotate("RightForearm",0,agent.forearmR.rotation.x-v[9]-.17*Math.max(0,-stance));
+          roll("LeftUpperArm",-spread+.052*stance);
+          // A resting elbow opens away from the torso as the wrist settles at the waist.
+          const rest=smooth((Math.abs(stance)-.23)/.73);
+          if(rest>0){
+            const sign=Math.sign(stance),side=sign>0?"Right":"Left";
+            const pose=(bone,x,y,z)=>{
+              const q=joint[side+bone].rotationQuaternion;
+              Q.SlerpToRef(q,Q.RotationYawPitchRoll(y,x,z),rest,q);
+            };
+            pose("UpperArm",.055,-sign*.08,sign*.96);
+            pose("Forearm",-.54,sign*.17,-sign*1.53);
+            pose("Hand",.13,sign*.36,sign*.55);
+          }
           const reach = agent.state === "reach"
             ? smooth((2.6-agent.stateTimer)/.62) * smooth(agent.stateTimer/.62) : 0;
-          roll("RightUpperArm",spread*(1-reach));
+          roll("RightUpperArm",(spread*(1-reach)+.052*stance)*(stance>0?1-rest:1));
           // The leg solver gives world directions. Convert to parent-local rotations.
           agent.legs.forEach((leg,i) => {
             const prefix = i ? "Right" : "Left";
             const thigh = leg.thigh.rotationQuaternion.multiply(facing);
             const shin = leg.shin.rotationQuaternion.multiply(facing);
             const boot = Q.RotationYawPitchRoll(leg.boot.rotation.y,0,0);
-            joint[prefix+"Thigh"].rotationQuaternion = Q.Inverse(facing).multiply(thigh);
+            joint[prefix+"Thigh"].rotationQuaternion = Q.Inverse(pelvis).multiply(thigh);
             joint[prefix+"Shin"].rotationQuaternion = Q.Inverse(thigh).multiply(shin);
             joint[prefix+"Foot"].rotationQuaternion = Q.Inverse(shin).multiply(boot);
           });
@@ -1130,6 +1178,8 @@
           const t = (x*dx+z*dz)/(dx*dx+dz*dz);
           blocked = t > 0 && t < 1 && Math.hypot(x-t*dx,z-t*dz) < 1;
         }
+        // Parked crystals should not obscure the operator in a tracking shot.
+        station.signal.visibility = cinema && station.transfer==="ready" ? 0 : 1;
         station.screen.material.alpha = cinema ? 0 : blocked ? .09 : .92;
         station.screen.isPickable = !blocked;
         station.base.visibility = cinema ? 0 : blocked ? .1 : 1;
@@ -1151,6 +1201,12 @@
       agentListEl.appendChild(row);
       return row;
     });
+    ui("lookFollow").onclick=()=>{
+      const a=agents.find(x=>x.id===ui("targetAgent").value);
+      ui("wardrobe").close();
+      if(a!==following)rows[agents.indexOf(a)].click();
+      if(!relays.reduced)setCinema(true);
+    };
     const perfPill = document.getElementById("perfPill");
     const frameTimes = [];
     let schedulerAcc = 0;
@@ -1172,8 +1228,11 @@
         const w=1-Math.exp(-4*dt);
         camera.alpha+=angleDelta(camera.alpha,Math.PI/2-following.root.rotation.y+.39)*w;
         camera.beta+=(1.46-camera.beta)*w;
-        camera.radius+=(Math.max(1.46,1.14*canvas.clientHeight/canvas.clientWidth)-camera.radius)*w;
-        camera.target.y+=(1.38-camera.target.y)*w;
+        const walk=following.state==="navigate"||following.state==="depart"||following.relay;
+        const aspect=canvas.clientHeight/canvas.clientWidth;
+        const radius=walk?Math.max(2.95,1.49*aspect):Math.max(2.2,1.25*aspect);
+        camera.radius+=(radius-camera.radius)*w;
+        camera.target.y+=((walk?.96:1.21)-camera.target.y)*w;
         return;
       }
       if (!l || !watching) {
