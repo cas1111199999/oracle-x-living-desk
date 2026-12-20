@@ -1,0 +1,39 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Oracle • Handoff Lab</title><style>
+*{box-sizing:border-box}body{margin:0;background:#080e19;color:#e2e8f0;font:15px system-ui;padding:18px}main{max-width:820px;margin:auto}h1{font-size:24px}small{color:#a5b4c9}canvas{display:block;width:100%;aspect-ratio:16/10;background:#0e192b;border:1px solid #304561;border-radius:12px}button{background:#162a40;color:#e2e8f0;border:1px solid #497495;border-radius:8px;padding:12px;margin:8px 4px 0 0}button:disabled{opacity:.45}#status{min-height:44px;color:#9de5fb}label{display:inline-block;margin:8px}
+</style><main><small>SIMULATION ONLY • READ-ONLY • ISOLATED 2D MOTION STUDY</small><h1>Cooperative Handoff Lab</h1><canvas id="scene" width="800" height="500" aria-label="Ruby passes a data tile to Diamond"></canvas><button id="pass">Pass signal</button><button id="cancel">Cancel</button><label><input id="miss" type="checkbox"> Simulate missed catch</label><p id="status" role="status">Ready. Ruby holds a simulated signal.</p><p><small>Local JavaScript trajectory, hand targets, inspection and docking. Stylized 2D proxy; not a validated 3D rig or live market connection.</small></p></main><script src="./handoff-core.js"></script><script>
+"use strict";
+const cv=document.getElementById('scene'),c=cv.getContext('2d'),h=OracleHandoffs.create(),status=document.getElementById('status'),pass=document.getElementById('pass'),miss=document.getElementById('miss'),cancel=document.getElementById('cancel');
+let n=0,frame=null,end=null,last=0,job=null;
+const toXY=p=>[95+p[0]*135,385-p[1]*135];
+const smooth=t=>t*t*(3-2*t);
+const mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
+function line(a,b,color,width){c.strokeStyle=color;c.lineWidth=width;c.lineCap='round';c.beginPath();c.moveTo(...a);c.lineTo(...b);c.stroke();}
+function circle(p,r,color){c.fillStyle=color;c.beginPath();c.arc(...p,r,0,Math.PI*2);c.fill();}
+function actor(x,color,name,hand,gaze){
+ const hip=[x,310],shoulder=[x,225],head=[x,178],p=toXY(hand),g=toXY(gaze),dx=g[0]-x,dy=g[1]-178,len=Math.hypot(dx,dy)||1;
+ line([x-13,310],[x-25,385],color,12);line([x+13,310],[x+25,385],color,12);line(hip,shoulder,color,28);
+ circle(head,24,color);circle([x+dx/len*10,178+dy/len*10],5,'#08101e');
+ const elbow=[(shoulder[0]+p[0])*.5,Math.max(shoulder[1],p[1])+20];
+ line(shoulder,elbow,color,12);line(elbow,p,color,10);circle(p,8,color);
+ c.font='bold 18px system-ui';c.fillStyle=color;c.textAlign='center';c.fillText(name,x,420);
+}
+function draw(){
+ c.clearRect(0,0,800,500);line([40,388],[760,388],'#334963',2);
+ const release=job?.release||[.85,1.1,0],catchAt=job?.catch||[3.75,1.25,0],inspect=job?.inspect||[4.0,1.45,0],dock=job?.dock||[4.5,.8,0];
+ const p=frame?.position||end?.position||release,phase=frame?.phase;
+ let sh=release,rh=[4.25,.65,0];
+ if(phase==='anticipate'){rh=mix(rh,catchAt,smooth(frame.progress));}
+ if(phase==='flight'){sh=mix(release,[.45,.65,0],smooth(frame.progress));rh=catchAt;}
+ if(['absorb','inspect','dock'].includes(phase))rh=p;
+ if(end?.status==='docked')rh=[4.25,.65,0];
+ const d=toXY(dock);c.strokeStyle='#5387a8';c.lineWidth=2;c.strokeRect(d[0]-25,d[1]-24,50,48);
+ actor(150,'#fb7185','RUBY',sh,p);actor(680,'#67e8f9','DIAMOND',rh,p);
+ if(phase==='flight'){for(let i=0;i<12;i++){const q=toXY(OracleHandoffs.arc(release,catchAt,i/12,.812));circle(q,2,'#526d89');}}
+ const q=toXY(p);c.save();c.translate(...q);if(phase==='flight')c.rotate(frame.progress*Math.PI*2);c.fillStyle='#0e455c';c.strokeStyle='#a5f3fc';c.lineWidth=2;c.fillRect(-18,-13,36,26);c.strokeRect(-18,-13,36,26);line([-12,6],[-4,-3],'#a5f3fc',2);line([-4,-3],[3,3],'#a5f3fc',2);line([3,3],[11,-7],'#a5f3fc',2);c.restore();
+ if(phase==='inspect'){c.fillStyle='#163b50';c.fillRect(450,40,230,80);c.fillStyle='#a5f3fc';c.font='16px system-ui';c.textAlign='left';c.fillText('Inspecting simulated evidence',462,68);c.fillText('Signal '+frame.id,462,94);}
+}
+pass.onclick=()=>{job={id:'SIM-'+(++n),mode:'simulation',from:'Ruby',to:'Diamond',release:[.85,1.1,0],catch:[3.75,1.25,0],inspect:[4,1.45,0],dock:[4.5,.8,0]};if(h.start(job)){end=null;frame=h.snapshot();pass.disabled=true;miss.disabled=true;draw();}};
+cancel.onclick=()=>{end=h.cancel();frame=null;pass.disabled=false;miss.disabled=false;status.textContent=end?'Recovered: '+end.reason:'Ready';draw();};
+function tick(t){const dt=last?(t-last)/1000:0;last=t;if(frame){const r=h.update(dt,{receiverPalm:miss.checked?[0,0,0]:job.catch});frame=r.frame;if(r.event){end=r.event;pass.disabled=false;miss.disabled=false;status.textContent=end.status==='docked'?'Diamond docked '+end.id:'Recovered: '+end.reason;}else if(frame)status.textContent=frame.id+' • '+frame.phase+' • '+frame.owner;draw();}requestAnimationFrame(tick);}
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&frame)cancel.click();last=0;});draw();requestAnimationFrame(tick);
+</script>
