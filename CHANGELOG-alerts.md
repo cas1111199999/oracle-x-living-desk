@@ -1,5 +1,9 @@
 # Living Desk simulation update
 
+## Cooperative dashboard relays
+
+Choose **Team relay** in the root dashboard to follow a three-hop signal while a separate risk alert is handled. Tap an expanded chart to hold it, or choose **Less motion** for text summaries. See the [integration guide](living/README.md) for the dependency revisions, measured results, screenshots, test commands and rollback procedure.
+
 ## Local character assignment and motion review
 
 1. Follow an agent and choose **Load GLB**. In Overview the default target is Emerald. The button shows the current target.
