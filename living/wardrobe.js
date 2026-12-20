@@ -46,6 +46,10 @@
     const current=()=>agents.find(a=>a.id===select.value);
     for(const a of agents)select.add(new Option(a.name+" · "+a.role,a.id));
     const style=ui("walkStyle");
+    if(root.DeskStride.install(root.deskLocomotion)){
+      style.add(new Option("Game walk","game"));
+      for(const a of agents)a.walkStyle="game";
+    }
     style.onchange=()=>{current().walkStyle=style.value;};
     function render(){
       const a=current();

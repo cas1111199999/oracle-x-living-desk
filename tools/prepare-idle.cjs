@@ -1,7 +1,7 @@
 // Private build tool for uncompressed, single-sequence ActorX bone animation.
 // Only orientation deltas leave the compiler. Movement and support stay under IK.
 const fs=require("node:fs");
-function parse(bytes) {
+function sequence(bytes,expected,label) {
   const parts=new Map(), name=i=>bytes.toString("ascii",i,i+20).split("\0")[0];
   if(bytes.length>128*1024*1024||name(0)!=="ANIMHEAD")throw Error("Invalid PSA");
   for(let start=0;start<bytes.length;){
@@ -15,8 +15,8 @@ function parse(bytes) {
   if(b?.size!==120||b.count<1||b.count>4096||info?.count!==1||info.size!==168||keys?.size!==32)
     throw Error("Unsupported PSA layout");
   const frames=bytes.readInt32LE(info.offset+164),rate=bytes.readFloatLE(info.offset+152);
-  if(!/idle|ldle/i.test(name(info.offset))||frames<2||frames>2400||!(rate>=1&&rate<=120)||
-    bytes.readInt32LE(info.offset+128)!==b.count||keys.count!==frames*b.count)throw Error("Expected a single idle");
+  if(!expected.test(bytes.toString("ascii",info.offset,info.offset+64).split("\0")[0])||frames<2||frames>2400||!(rate>=1&&rate<=120)||
+    bytes.readInt32LE(info.offset+128)!==b.count||keys.count!==frames*b.count)throw Error("Expected a single "+label);
   const bones=new Map(),parents=[];
   for(let i=0;i<b.count;i++){
     const at=b.offset+120*i,p=bytes.readInt32LE(at+72);
@@ -26,18 +26,11 @@ function parse(bytes) {
   }
   return {bones,parents,frames,rate,offset:keys.offset};
 }
-function compile(bytes) {
-  const {bones,parents,frames,rate,offset}=parse(bytes);
-  const {Vector3:V,Quaternion:Q,Matrix4:M}=require("three");
-  const tracks={Spine:["spine_05","pelvis",.10],Head:["head","spine_05",.26],
-    LeftUpperArm:["upperarm_r","spine_05",.21],RightUpperArm:["upperarm_l","spine_05",.21],
-    LeftForearm:["lowerarm_r","upperarm_r",.18],RightForearm:["lowerarm_l","upperarm_l",.18]};
-  const rest={},out={rate:+rate.toFixed(4),frames,tracks:{}},identity=new Q();
-  let basis;
-  for(let frame=0;frame<frames;frame++){
+function sampleSkeleton(bytes,{bones,parents,offset},frame){
+    const {Vector3:V,Quaternion:Q}=require("three");
     const memo=[];
     function joint(i){
-      if(i===undefined)throw Error("Missing upper body joint");
+      if(i===undefined)throw Error("Missing joint");
       if(memo[i])return memo[i];
       const read=k=>bytes.readFloatLE(offset+32*(frame*parents.length+i)+4*k);
       const p=new V(read(0),read(1),read(2)),q=new Q(read(3),read(4),read(5),read(6));
@@ -49,7 +42,19 @@ function compile(bytes) {
       }
       return memo[i]={p,q};
     }
-    const source=n=>joint(bones.get(n));
+    return n=>joint(bones.get(n));
+}
+function parse(bytes){return sequence(bytes,/idle|ldle/i,"idle");}
+function compile(bytes) {
+  const {bones,parents,frames,rate,offset}=parse(bytes);
+  const {Vector3:V,Quaternion:Q,Matrix4:M}=require("three");
+  const tracks={Spine:["spine_05","pelvis",.10],Head:["head","spine_05",.26],
+    LeftUpperArm:["upperarm_r","spine_05",.21],RightUpperArm:["upperarm_l","spine_05",.21],
+    LeftForearm:["lowerarm_r","upperarm_r",.18],RightForearm:["lowerarm_l","upperarm_l",.18]};
+  const rest={},out={rate:+rate.toFixed(4),frames,tracks:{}},identity=new Q();
+  let basis;
+  for(let frame=0;frame<frames;frame++){
+    const source=sampleSkeleton(bytes,{bones,parents,offset},frame);
     if(!basis){
       const x=source("upperarm_l").p.clone().sub(source("upperarm_r").p);
       x.z=0;if(x.length()<1)throw Error("No shoulder span");
@@ -71,7 +76,7 @@ function compile(bytes) {
   }
   return out;
 }
-module.exports={parse,compile};
+module.exports={parse,compile,sequence,sampleSkeleton};
 if(require.main===module){
   const clip=compile(fs.readFileSync(process.argv[2]));
   fs.writeFileSync(process.argv[3],JSON.stringify(clip),{flag:"wx"});

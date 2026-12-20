@@ -2,9 +2,18 @@
 (function(root){
   "use strict";
   const clamp=x=>Math.max(0,Math.min(1,x));
+  function install(data){
+    const limits=[750,700,4400,2500,4600,2400,8500,5800,8500,5800,3600,3600,2500,2500];
+    const valid=a=>Array.isArray(a)&&a.length===14&&a.every((track,i)=>
+      Array.isArray(track)&&track.length===32&&track.every(v=>Number.isInteger(v)&&Math.abs(v)<=limits[i]));
+    if(!valid(data?.walk)||!valid(data?.run))return false;
+    cycles=data;
+    return true;
+  }
+  let cycles=null;
   function bind(id){
     const offset={ruby:1.3,diamond:0,amethyst:3.4,emerald:5.2}[id]||0;
-    const s={clock:offset,pose:0,walk:0,phase:0,style:1,values:new Float32Array(10)};
+    const s={clock:offset,pose:0,walk:0,phase:0,style:1,game:0,values:new Float32Array(14)};
     s.step=(dt,agent,reduced)=>{
       const {gait,relay,state,strideSpeed:speed}=agent;
       const active=agent.operator?.local&&!reduced;
@@ -13,6 +22,8 @@
       const target=agent.walkStyle==="cool"?0:agent.walkStyle==="brisk"?0.18:1;
       s.style+=(target-s.style)*blend;
       s.clock+=active?dt:0;
+      const game=cycles&&agent.walkStyle==="game"?1:0;
+      s.game+=((game||0)-s.game)*(free?blend:1);
       const step=gait.swing;
       if(step)s.phase=(step.foot.side>0?16:0)+16*clamp(step.elapsed/step.duration);
       else s.phase=gait.next===1?16:0;
@@ -25,9 +36,17 @@
         const i=Math.floor(s.phase),w=s.phase-i;
         return ((1-w)*a[i%32]+w*a[(i+1)%32])*.0001;
       };
-      for(let i=0;i<10;i++){
-        const slow=sample(curves.strut[i])*s.style+sample(curves.cool[i])*(1-s.style);
-        s.values[i]=(slow*(1-fast)+sample(curves.brisk[i])*fast)*s.walk;
+      for(let i=0;i<s.values.length;i++){
+        let value=0;
+        if(i<10&&s.game<.999){
+          const slow=sample(curves.strut[i])*s.style+sample(curves.cool[i])*(1-s.style);
+          value=(slow*(1-fast)+sample(curves.brisk[i])*fast)*(1-s.game);
+        }
+        if(cycles&&s.game>.001){
+          const gaitValue=sample(cycles.walk[i])*(1-fast)+sample(cycles.run[i])*fast;
+          value+=gaitValue*s.game;
+        }
+        s.values[i]=value*s.walk;
       }
       const v=s.values;
       // Rest on one leg, then slowly transfer support. Keep the gaze level.
@@ -44,5 +63,5 @@
     };
     return s;
   }
-  root.DeskStride={bind};
+  root.DeskStride={bind,install};
 })(globalThis);

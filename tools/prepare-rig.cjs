@@ -1,11 +1,13 @@
 // Offline build step. Requires Node 22+, three, sharp, meshoptimizer. No downloads.
-// Usage: node prepare-rig.cjs model.glb diffuse-directory output.glb
+// Usage: node prepare-rig.cjs model.glb|model.pskx diffuse-directory output.glb
 const fs=require('node:fs'),path=require('node:path');
 const {Vector3:V,Matrix4:M,Quaternion:Q}=require('three');
 const sharp=require('sharp'),{MeshoptSimplifier}=require('meshoptimizer');
 const core=require('../rig-lab/rig-lab-core.js');
 function decode(file) {
-  const b=fs.readFileSync(file),r=core.validateGlbBuffer(b);
+  const b=fs.readFileSync(file);
+  if(/\.pskx?$/i.test(file))return require('./actorx-mesh.cjs').decodeActorX(b);
+  const r=core.validateGlbBuffer(b);
   if(!r.ok)throw Error(r.error);
   const g=r.json,bin=b.subarray(28+b.readUInt32LE(12));
   if(g.skins?.length!==1||g.meshes?.length!==1||g.animations?.length||g.cameras?.length)
@@ -53,7 +55,7 @@ function normalize(g) {
   }
   const hip=add('Hips',-1,new V(0,1.019,0)),spine=add('Spine',hip,new V(0,1.339,0));
   add('Head',spine,new V(0,1.5552,-.0219));
-  const tf=(a,b,rot=new Q(),scale=1)=>({point:v=>v.clone().sub(a).applyQuaternion(rot).multiplyScalar(scale).add(b),rot});
+  const tf=(a,b,rot=new Q(),scale=1)=>({point:v=>v.clone().sub(a).applyQuaternion(rot).multiplyScalar(scale).add(b),rot,scale});
   const body=tf(at('pelvis'),world[0],new Q(),.536/(at('head').y-at('pelvis').y));
   function driver(name,j,transform) {
     if(id(name)<0)throw Error('Missing '+name);
@@ -89,11 +91,11 @@ function normalize(g) {
     if(!tr[i])throw Error('Unknown joint root');
     add('src_'+names[i],d?.j??(15+parent[i]),tr[i].point(p[i]));
   }
-  return {nodes,joints,world,tr};
+  return {nodes,joints,world,tr,source:p};
 }
 async function convert(input,dir,output) {
   await MeshoptSimplifier.ready;
-  const {g,read}=decode(input),{nodes,joints,world,tr}=normalize(g);
+  const {g,read}=decode(input),{nodes,joints,world,tr,source}=normalize(g);
   const pieces=[],views=[],acc=[],images=[],textures=[],materials=[],primitives=[];
   let length=0;
   function put(bytes){
@@ -109,37 +111,56 @@ async function convert(input,dir,output) {
     }
     return acc.push(a)-1;
   }
-  const ib=accessor(new Float32Array(world.flatMap(p=>new M().makeTranslation(-p.x,-p.y,-p.z).toArray())),'MAT4',16);
+  const ib=accessor(new Float32Array(world.flatMap((p,i)=>{
+    // Keep source vertices in the authored bind space. Each influenced bone
+    // gets its own rest correction before blending, once, in the skin shader.
+    if(i<15)return new M().makeTranslation(-p.x,-p.y,-p.z).toArray();
+    const a=source[i-15],t=tr[i-15];
+    return new M().makeRotationFromQuaternion(t.rot).scale(new V().setScalar(t.scale))
+      .multiply(new M().makeTranslation(-a.x,-a.y,-a.z)).toArray();
+  })),'MAT4',16);
   const byFile=new Map(),overrides=fs.existsSync(path.join(dir,'maps.json'))?JSON.parse(fs.readFileSync(path.join(dir,'maps.json'))):{};
   let triangles=0;
   for(const pr of g.meshes[0].primitives) {
-    const name=g.materials[pr.material].name, mat=overrides[name]||{};
+    const name=g.materials[pr.material].name, mat=Object.hasOwn(overrides,name)?overrides[name]:{};
+    if(mat.skip)continue;
     const file=mat.file||name.replace(/^MI_/,'T_')+'_D.png';
     if(path.basename(file)!==file)throw Error('Unexpected texture path');
     const tex=path.join(dir,file);
     const pbr={metallicFactor:0,roughnessFactor:.76,baseColorFactor:[...(mat.tint||[1,1,1]),1]};
     const surface={name,doubleSided:true,pbrMetallicRoughness:pbr};
     if(fs.existsSync(tex)){
-      if(!byFile.has(tex)){
-        const jpg=await sharp(tex).resize({width:768,height:768,fit:'inside',withoutEnlargement:true}).removeAlpha().jpeg({quality:87}).toBuffer();
-        const key=images.push({mimeType:'image/jpeg',bufferView:put(jpg)})-1;
-        byFile.set(tex,key);textures.push({source:key});
+      const key=JSON.stringify([file,mat.mask]);
+      if(!byFile.has(key)){
+        const rgb=sharp(tex).resize({width:768,height:768,fit:'inside',withoutEnlargement:true}).removeAlpha();
+        let bytes,mimeType;
+        if(mat.mask){
+          if(path.basename(mat.mask)!==mat.mask)throw Error('Unexpected mask path');
+          const {data,info:{width,height}}=await rgb.png().toBuffer({resolveWithObject:true});
+          const alpha=await sharp(path.join(dir,mat.mask)).resize(width,height,{fit:'fill'})
+            .extractChannel(mat.channel??0).raw().toBuffer();
+          bytes=await sharp(data).joinChannel(alpha,{raw:{width,height,channels:1}}).png().toBuffer();
+          mimeType='image/png';
+        }else{
+          bytes=await rgb.jpeg({quality:87}).toBuffer();
+          mimeType='image/jpeg';
+        }
+        byFile.set(key,textures.length);
+        textures.push({source:images.push({mimeType,bufferView:put(bytes)})-1});
       }
-      pbr.baseColorTexture=surface.emissiveTexture={index:byFile.get(tex)};
+      if(mat.mask){surface.alphaMode='MASK';surface.alphaCutoff=mat.cutoff??.3333;}
+      pbr.baseColorTexture=surface.emissiveTexture={index:byFile.get(key)};
       surface.emissiveFactor=pbr.baseColorFactor.slice(0,3).map(x=>x*.4);
     }else if(!mat.tint)console.warn('No diffuse map for',name);
     const a=pr.attributes,ps=read(a.POSITION,3),ns=read(a.NORMAL,3),uv=read(a.TEXCOORD_0,2),js=read(a.JOINTS_0,4),ws=read(a.WEIGHTS_0,4);
-    const v=new V(),n=new V(),x=new V(),y=new V();
     for(let i=0;i<ps.length/3;i++){
-      v.fromArray(ps,3*i);n.fromArray(ns,3*i);x.setScalar(0);y.setScalar(0);
       let sum=0;
       for(let k=i*4;k<i*4+4;k++){
-        const t=tr[js[k]];if(!t)throw Error('Unknown joint');
-        if(ws[k]){x.addScaledVector(t.point(v),ws[k]);y.addScaledVector(n.clone().applyQuaternion(t.rot),ws[k]);sum+=ws[k];}
+        if(!tr[js[k]]||!Number.isFinite(ws[k])||ws[k]<0)throw Error('Invalid influence');
+        sum+=ws[k];
         js[k]+=15;
       }
       if(!sum)throw Error('Unweighted vertex');
-      x.divideScalar(sum).toArray(ps,3*i);y.normalize().toArray(ns,3*i);
       for(let k=4*i;k<4*i+4;k++)ws[k]/=sum;
     }
     let ix=Uint32Array.from(read(pr.indices,1));
@@ -153,6 +174,7 @@ async function convert(input,dir,output) {
     const indices=accessor(ix.map(x=>remap.get(x)),'SCALAR',1);
     primitives.push({attributes,indices,material:materials.push(surface)-1});triangles+=ix.length/3;
   }
+  if(!primitives.length)throw Error('No visible primitives');
   nodes.push({mesh:0,skin:0,name:'Operator'});
   const data={asset:{version:'2.0',generator:'Living Desk rig adapter'},scene:0,scenes:[{nodes:[0,nodes.length-1]}],nodes,
    meshes:[{primitives}],skins:[{name:'LivingDesk.extended.1',joints,skeleton:0,inverseBindMatrices:ib}],images,textures,materials,accessors:acc,bufferViews:views,buffers:[{byteLength:length}]};

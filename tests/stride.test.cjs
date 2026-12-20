@@ -29,3 +29,40 @@ for(const hz of [20,30,60])test("pelvis follows the support leg and yields to IK
   m.step(1/hz,a,true);
   assert.equal(Math.abs(m.shift)+Math.abs(m.tilt),0);
 });
+
+const {resample}=require("../tools/prepare-locomotion.cjs");
+function cycle(frames,offset){
+  return Array.from({length:frames+1},(_,i)=>{
+    const t=2*Math.PI*(i+offset)/frames;
+    const values=Array(15).fill(0);
+    values[0]=.031*Math.sin(t);
+    values[10]=.25*Math.cos(t);
+    values[14]=.5*Math.cos(t);
+    return values;
+  });
+}
+test("Game walk aligns both leading ankles across different take lengths and starts",()=>{
+  for(const [n,start] of [[32,11],[24,7]]){
+    const c=resample(cycle(n,start));
+    assert.equal(c.length,14);
+    assert.ok(c[0][8]>280&&c[0][24]<-280);
+    assert.ok(c[10][0]>2300&&c[10][16]<-2300);
+  }
+  const stopped=cycle(32,0).map(r=>[...r.slice(0,14),0]);
+  assert.throws(()=>resample(stopped),/alternating/);
+  const broken=cycle(32,0);broken[4][0]=NaN;
+  assert.throws(()=>resample(broken),/Invalid/);
+});
+test("Private movement blends out at pickup and in reduced motion",()=>{
+  const walk=resample(cycle(32,11)),run=resample(cycle(24,7));
+  assert.equal(DeskStride.install({walk,run:walk.slice(1)}),false);
+  assert.equal(DeskStride.install({walk,run}),true);
+  const a=actor(),s=DeskStride.bind("diamond");
+  a.walkStyle="game";
+  for(let i=0;i<60;i++)s.step(1/60,a,false);
+  assert.ok(s.values[10]>.2);
+  a.relay={action:"pickup"};s.step(.05,a,false);
+  assert.ok(s.values.every(x=>x===0));
+  a.relay=null;s.step(.05,a,true);
+  assert.ok(s.values.every(x=>x===0));
+});

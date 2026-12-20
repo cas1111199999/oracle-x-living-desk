@@ -167,7 +167,9 @@ async function wardrobe(browser) {
     return [a.name,a.role];
   },target);
   const initial=await identity();
-  for(const style of ["cool","brisk","strut"]){
+  const styles=["cool","brisk","strut"];
+  if(await page.evaluate(()=>!!window.deskLocomotion))styles.push("game");
+  for(const style of styles){
     await page.selectOption("#walkStyle",style);
     assert.equal(await page.evaluate(id=>probe.args.agents.find(a=>a.id===id).walkStyle,target),style);
   }
@@ -207,13 +209,18 @@ async function faults(browser) {
   // Displace the loaded GLB hand, not the catch target or the core's verdict.
   await page.waitForFunction(()=>[...probe.desk.active.values()].some(l=>l.phase==="flight"));
   await page.evaluate(()=>{
-    const hand=probe.args.agents.find(a=>a.id==="amethyst").operator.joint.RightHand;
+    const op=probe.args.agents.find(a=>a.id==="amethyst").operator;
+    // Move only a source knuckle when available. A check against the
+    // unchanged driver wrist would incorrectly register a successful catch.
+    const hand=op.joint.src_middle_01_l||op.joint.RightHand;
+    if(op.joint.src_middle_01_l&&!op.expression?.measure)throw Error("Missing anatomical palm");
     hand.position.x+=.4;
   });
   await page.waitForFunction(()=>!probe.desk.busy);
   assert.ok(await page.evaluate(()=>document.getElementById("logList").innerText.includes("missed-catch")));
   await page.evaluate(()=>{
-    probe.args.agents.find(a=>a.id==="amethyst").operator.joint.RightHand.position.x-=.4;
+    const j=probe.args.agents.find(a=>a.id==="amethyst").operator.joint;
+    (j.src_middle_01_l||j.RightHand).position.x-=.4;
   });
   await page.click("#btnRisk");
   await page.waitForFunction(()=>probe.desk.active.size===1);
@@ -237,7 +244,7 @@ async function faults(browser) {
     !probe.args.scene.meshes.some(m=>m.metadata?.eventId)));
   assert.deepEqual(page.errors,[]);
   await page.close();
-  console.log("Cancel, displaced wrist, lease expiry and hidden-page checks passed.");
+  console.log("Cancel, displaced hand landmark, lease expiry and hidden-page checks passed.");
 }
 
 async function interaction(browser) {
@@ -278,7 +285,12 @@ async function interaction(browser) {
   });
   assert.deepEqual(burst,{first:true,duplicate:false,live:false,jobs:8});
   await page.waitForFunction(()=>probe.desk.active.size===2);
-  await page.evaluate(()=>document.getElementById("cancelRelay").click());
+  assert.ok(await page.evaluate(()=>{
+    const cancel=document.getElementById("cancelRelay");
+    if(cancel.disabled)return false;
+    cancel.click();
+    return true;
+  }),"Cancel must work on the first active frame");
   await page.waitForFunction(()=>!probe.desk.busy);
   assert.deepEqual(await page.evaluate(()=>probe.errors),[]);
   assert.deepEqual(page.errors,[]);

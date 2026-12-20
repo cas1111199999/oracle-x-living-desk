@@ -161,7 +161,7 @@
 <script src="./character-handoff.js"></script>
 <script src="./living/strides.js"></script>
 <script src="./living/stride.js"></script>
-<script src="./living/idle.js"></script></script>
+<script src="./living/idle.js"></script>
 <script src="./living/expression.js"></script>
 <script src="./living/deck.js"></script>
 <script src="./living/pose.js"></script>
@@ -522,6 +522,9 @@
           foot.yaw = lerpAngle(step.yaw, yaw, weight);
           const lift = Math.min(0.105, 0.038 + Math.hypot(tx - step.x, tz - step.z) * 0.09);
           foot.y = ANKLE + lift * 16 * t * t * (1-t) * (1-t);
+          // Toe trails on lift, heel leads on descent. Fade at both
+          // contacts and bound pitch by the actual swing clearance.
+          foot.pitch = (foot.y-ANKLE)*3.6*Math.cos(Math.PI*t);
           if (t === 1) this.swing = null;
         }
         // Lower the hips when a planted leg is near extension.
@@ -565,7 +568,8 @@
       const bend = Math.sqrt(Math.max(0, SEGMENT ** 2 - axis.lengthSquared() * 0.25));
       axis.normalize();
       // Project the facing direction onto the knee plane so both knees flex forward.
-      const pole = new BABYLON.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+      const forward=yaw+.09*foot.side;
+      const pole = new BABYLON.Vector3(Math.sin(forward), 0, Math.cos(forward));
       pole.subtractInPlace(axis.scale(BABYLON.Vector3.Dot(axis, pole))).normalize();
       const knee = leg.knee.position;
       BABYLON.Vector3.LerpToRef(hip, ankle, 0.5, knee);
@@ -961,8 +965,8 @@
           const pelvis=rotate("Hips",agent.root.rotation.y+(ready?m.twist:0),0,ready?m.roll:0);
           rotate("Spine",ready?m.chestYaw-m.twist:0,.13*smooth((agent.strideSpeed-1.45)/.8)-.04*Math.abs(stance),
             ready?m.chestRoll-m.roll:0);
-          rotate("RightHand",-.13*stance,.12*stance,.09*stance);
-          rotate("LeftHand",.13*stance,-.08*stance,.08*stance);
+          rotate("RightHand",-.13*stance,.12*stance+.64*v[11],.09*stance);
+          rotate("LeftHand",.13*stance,-.08*stance+.64*v[10],.08*stance);
           rotate("Head",agent.head.rotation.y-(ready?m.chestYaw*.68:0),agent.head.rotation.x+.04*Math.abs(stance),
             ready?m.tilt-m.chestRoll:0);
           if (joint.Visor) joint.Visor.scaling.y = agent.visor.scaling.y;
@@ -971,7 +975,7 @@
           rotate("LeftForearm",0,-0.15-0.09*agent.strideSpeed+(agent.gesture?.leftElbowPitch || 0)-v[7]-.17*Math.max(0,stance));
           rotate("RightUpperArm",agent.shoulderR.rotation.y-.12*stance,agent.upperArmR.rotation.x*(1-.72*w)+v[8]-.17*stance);
           rotate("RightForearm",0,agent.forearmR.rotation.x-v[9]-.17*Math.max(0,-stance));
-          roll("LeftUpperArm",-spread+.052*stance);
+          roll("LeftUpperArm",-spread+.052*stance+v[12]);
           // A resting elbow opens away from the torso as the wrist settles at the waist.
           const rest=smooth((Math.abs(stance)-.23)/.73);
           if(rest>0){
@@ -986,13 +990,16 @@
           }
           const reach = agent.state === "reach"
             ? smooth((2.6-agent.stateTimer)/.62) * smooth(agent.stateTimer/.62) : 0;
-          roll("RightUpperArm",(spread*(1-reach)+.052*stance)*(stance>0?1-rest:1));
+          roll("RightUpperArm",(spread*(1-reach)+.052*stance+v[13])*(stance>0?1-rest:1));
           // The leg solver gives world directions. Convert to parent-local rotations.
           agent.legs.forEach((leg,i) => {
             const prefix = i ? "Right" : "Left";
             const thigh = leg.thigh.rotationQuaternion.multiply(facing);
             const shin = leg.shin.rotationQuaternion.multiply(facing);
-            const boot = Q.RotationYawPitchRoll(leg.boot.rotation.y,0,0);
+            const pitch=localFile&&!relays.reduced ? agent.gait.feet[i].pitch||0 : 0;
+            const boot = Q.RotationYawPitchRoll(leg.boot.rotation.y,pitch,0);
+            const toe=i?"src_ball_l":"src_ball_r";
+            if(joint[toe])rotate(toe,0,-.55*Math.max(0,pitch));
             joint[prefix+"Thigh"].rotationQuaternion = Q.Inverse(pelvis).multiply(thigh);
             joint[prefix+"Shin"].rotationQuaternion = Q.Inverse(thigh).multiply(shin);
             joint[prefix+"Foot"].rotationQuaternion = Q.Inverse(shin).multiply(boot);
@@ -1317,6 +1324,8 @@
         target.x += (p.x-target.x)*w;
         target.z += (p.z-target.z)*w;
       }
+      // Cancellation must be available on the first active frame, even before telemetry refreshes.
+      if(ui("cancelRelay").disabled===relays.busy)ui("cancelRelay").disabled=!relays.busy;
       scene.render();
 
       frameTimes.push(engine.getDeltaTime());
@@ -1337,7 +1346,7 @@
           memory ? Math.round(memory.usedJSHeapSize/1048576)+" MiB JS" : "Heap n/a",
           ms ? "Last task "+(ms/1000).toFixed(1)+" s" : "Simulation"].join("  ·  ");
         ui("watch").textContent=watching ? "Exit tracking" : "Track relay";
-        ui("cancelRelay").disabled=!relays.busy;
+
         const lines=[...relays.active.values()].map(l=>
           l.job.id+"   "+l.a.name+" → "+l.b.name+"   ·   "+(l.slot.pinned() && l.phase==="inspect" ? "held" : l.phase));
         ui("lanes").textContent=lines.join("\n") || (relays.reduced ? "Text only" :

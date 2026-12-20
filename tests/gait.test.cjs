@@ -33,6 +33,7 @@ for (const hz of [20, 30, 60]) {
       for (const [index, foot] of gait.feet.entries()) {
         const prev = before[index];
         assert.ok(foot.y >= ANKLE && foot.y <= ANKLE + 0.106);
+        assert.ok(Math.abs(foot.pitch || 0) <= 3.6 * (foot.y - ANKLE) + 1e-8);
         if (prev.y > ANKLE && foot.y === ANKLE) steps++;
         if (prev.y === ANKLE && foot.y === ANKLE) {
           assert.equal(foot.x, prev.x);

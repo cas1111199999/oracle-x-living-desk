@@ -10,6 +10,7 @@
       p.z-lateral*Math.sin(r)+forward*Math.cos(r));
   }
   function palm(a) {
+    if(a.operator?.expression?.measure)return a.operator.expression.measure();
     const hand = a.operator?.joint.RightHand || a.hand;
     hand.computeWorldMatrix(true);
     const socket=a.operator?.expression?.socket;
