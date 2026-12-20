@@ -80,3 +80,11 @@ Both jobs completed in each run. The minimum sampled root separation exceeded 1.
 ## Rollback
 
 For this iteration, redeploy the previous static build from `b1157c3`. For a full rollback switch to main before merging, or revert the integration PR after merging and redeploy. Keep any private build behind its existing access controls. No data migration, secrets or trading configuration are involved.
+
+## Optional authored idle motion
+
+`tools/prepare-idle.cjs` reads a single uncompressed ActorX PSA idle with 120-byte bone records, 168-byte sequence metadata and 32-byte animation keys. In a private build with Three installed, run `node tools/prepare-idle.cjs idle.psa idle.json`. The compiler reconstructs global orientation, aligns shoulder and up axes, removes the initial pose, limits the angular range and emits six quantized quaternion tracks. It ignores root translation, leg motion, scales, props and cameras. Reject sequences with incompatible joint names. The compiler is specific to the tested export convention.
+
+The private host can supply a `window.deskIdles` map keyed by wardrobe key, with prepared JSON values. Bind only reviewed clips from the matching character. `living/idle.js` adds those tracks after the ordinary pose reset and fades them down during locomotion. A station reach, relay or reduced motion disables the layer immediately. Imported motion is independent of operator identity. No walk animation is inferred from a selection-screen pose. Foot planting, running, contact and reaction timing remain procedural.
+
+`tests/idle.test.cjs` exercises the parser using generated data. The private Playwright wardrobe check samples supplied clips across the loop, validates bounded movement and checks suppression on contact and reduced motion. Keep the source sequences and prepared tracks off public hosts.

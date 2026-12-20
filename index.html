@@ -155,6 +155,7 @@
 <script src="./handoffs/handoff-core.js"></script>
 <script src="./coordination/relay-coordinator.js"></script>
 <script src="./character-handoff.js"></script>
+<script src="./living/idle.js"></script>
 <script src="./living/expression.js"></script>
 <script src="./living/deck.js"></script>
 <script src="./living/pose.js"></script>
@@ -866,6 +867,7 @@
         this.head.rotation.x = ease(this.head.rotation.x, this.state === "reach" ? 0.23 : gesture.lookPitch, blend);
 
         this.operator?.sync();
+        this.operator?.idle?.(dt,this,relays.reduced);
         if (this.state === "reach" && this.targetStation) {
           this.visualReach ||= {pitch:this.head.rotation.x,yawHead:this.head.rotation.y};
           transferSignal(this, this.targetStation, 2.6 - this.stateTimer,dt);

@@ -92,6 +92,7 @@
         if(a.pendingLook&&a.operator)return;
         if(await equip(a,file)){
           a.look=id;
+          a.operator.idle=root.DeskIdle.bind(root.deskIdles?.[id],a.operator.joint);
           if(a.id===select.value)say(a.name+" · "+row[1]+" equipped");
         }
       }catch(error){

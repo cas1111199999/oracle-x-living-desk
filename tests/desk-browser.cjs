@@ -134,6 +134,32 @@ async function run(browser,width,height) {
 async function wardrobe(browser) {
   const page=await open(browser,390,844);
   await page.check("#reduce");
+  const checked=await page.evaluate(()=>{
+    // Sample without advancing the simulation or mutating active joints.
+    let count=0;
+    for(const clip of Object.values(window.deskIdles || {})) {
+      const j={};
+      for(const name of Object.keys(clip.tracks))j[name]={rotationQuaternion:BABYLON.Quaternion.Identity()};
+      const sample=DeskIdle.bind(clip,j);
+      if(!sample)throw Error("Rejected idle profile");
+      const reset=()=>Object.values(j).forEach(b=>b.rotationQuaternion.set(0,0,0,1));
+      const angle=()=>Math.max(...Object.values(j).map(b=>2*Math.acos(Math.min(1,Math.abs(b.rotationQuaternion.w)))));
+      let peak=0;
+      for(let i=0;i<clip.frames+2;i++){
+        reset();sample(1/clip.rate,{state:"idle"},false);
+        peak=Math.max(peak,angle());
+      }
+      if(!(peak>.001&&peak<.27))throw Error("Invalid idle amplitude");
+      for(const [a,reduced] of [[{state:"reach"},false],[{state:"idle",relay:{}},false],[{state:"idle"},true]]){
+        reset();sample(.05,{state:"idle"},false);
+        reset();sample(.05,a,reduced);
+        if(angle()!==0)throw Error("Idle overrides interaction");
+      }
+      count++;
+    }
+    return count;
+  });
+  console.log("Sampled idle bindings",checked);
   await page.click("#openRoster");
   const target=await page.inputValue("#targetAgent");
   const identity=()=>page.evaluate(id=>{
@@ -149,7 +175,8 @@ async function wardrobe(browser) {
     await page.waitForFunction(([id,key])=>{
       const a=probe.args.agents.find(a=>a.id===id);
       return !a.pendingLook && !a.loading && a.look===key &&
-        a.operator.local===(key!=="standard") && !!a.operator.joint.RightHand;
+        a.operator.local===(key!=="standard") && !!a.operator.joint.RightHand &&
+        !!a.operator.idle===!!window.deskIdles?.[key];
     },[target,key]);
     assert.deepEqual(await identity(),initial);
   }
