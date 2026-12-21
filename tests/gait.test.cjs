@@ -4,11 +4,12 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { runInNewContext } = require("node:vm");
 
+require("../living/stride.js");
 const html = readFileSync(join(__dirname, "..", "index.html"), "utf8");
 const planner = html.slice(html.indexOf("const HIP ="), html.indexOf("function buildLeg("));
 const angle = html.slice(html.indexOf("function lerpAngle"), html.indexOf("const agents = ["));
 const { FootPlanner, ANKLE, HIP, angleDelta } = runInNewContext(
-  planner + angle + "\n({FootPlanner, ANKLE, HIP, angleDelta})"
+  planner + angle + "\n({FootPlanner, ANKLE, HIP, angleDelta})", {DeskStride,DeskNaturalGait}
 );
 
 for (const hz of [20, 30, 60]) {
@@ -54,3 +55,82 @@ for (const hz of [20, 30, 60]) {
 test("crossing the angle boundary uses the short turn", () => {
   assert.ok(Math.abs(angleDelta(Math.PI - 0.03, -Math.PI + 0.02) - 0.05) < 1e-8);
 });
+
+function soleFixture() {
+  const j={LeftFoot:{},RightFoot:{}};
+  for(const [side,key] of [["Left","r"],["Right","l"]]){
+    const foot=j["src_foot_"+key]={parent:j[side+"Foot"],position:{z:0,y:-.001}};
+    j["src_ball_"+key]={parent:foot,position:{z:.117,y:-.108}};
+  }
+  return j;
+}
+
+test("only a calibrated pair of foot and ball chains enables toe roll",()=>{
+  const j=soleFixture();
+  assert.equal(DeskStride.soles(j)[1].reach,.117);
+  assert.equal(DeskStride.soles({}),null);
+  for(const invalid of [0,-.3,.5,NaN]){
+    j.src_ball_l.position.z=invalid;
+    assert.equal(DeskStride.soles(j),null);
+  }
+  j.src_ball_l.position.z=.117;
+  j.src_ball_l.parent=j.LeftFoot;
+  assert.equal(DeskStride.soles(j),null);
+});
+
+test("toe push-off, swing and heel strike meet the stance curve without sinking",()=>{
+  const sole=DeskStride.soles(soleFixture())[0];
+  for(let i=0;i<=100;i++){
+    const f={x:0,z:0,yaw:Math.PI/2},t=i/100;
+    const lift=DeskStride.rollFoot(f,sole,t,.95);
+    assert.ok(lift>=0 && lift<.095 && Math.abs(f.z)<1e-6);
+    if(i===0)assert.ok(f.pitch>.2 && f.toe<-.2 && f.x>0);
+    if(i===50)assert.ok(lift>.025 && f.pitch>0 && f.pitch<.13);
+    if(i===100)assert.ok(f.pitch<-.13 && f.toe>0 && f.x<0);
+    // Check the heel and articulated toe against the flat deck.
+    const p=f.pitch,q=f.toe;
+    const heel=lift+.151*(1-Math.cos(p))+.07*Math.sin(p);
+    const tip=lift+sole.depth*(1-Math.cos(p))-sole.reach*Math.sin(p)
+      +(.151-sole.depth)*(1-Math.cos(p+q))-.085*Math.sin(p+q);
+    assert.ok(Math.min(heel,tip)>-1e-8);
+  }
+});
+
+for(const hz of [20,30,60,120]){
+  test("imported walk uses distance and keeps one planted foot at "+hz+" Hz",()=>{
+    const pos={x:0,z:0},gait=new FootPlanner(pos,0),soles=DeskStride.soles(soleFixture());
+    const landings=[];
+    for(let i=0;i<6*hz;i++){
+      const prev=gait.feet.map(f=>({...f}));
+      pos.z+=1.145/hz;
+      gait.update(1/hz,pos,0,0,1.145,10,.064,soles);
+      let locked=0;
+      for(const [n,f] of gait.feet.entries()){
+        assert.ok(f.y>=ANKLE && f.y<ANKLE+.1);
+        if(f.y!==ANKLE)continue;
+        if(prev[n].y>ANKLE)landings.push([n,f.z]);
+        else{
+          locked++;
+          assert.equal(f.x,prev[n].x);
+          assert.equal(f.z,prev[n].z);
+        }
+      }
+      assert.ok(locked>=1);
+    }
+    assert.equal(landings.length,14);
+    for(let i=1;i<landings.length;i++){
+      assert.notEqual(landings[i][0],landings[i-1][0]);
+      assert.ok(Math.abs(landings[i][1]-landings[i-1][1]-.5)<1e-6);
+    }
+    for(let i=0;i<3*hz;i++){
+      const speed=Math.max(0,1.145-3*i/hz),yaw=Math.PI*Math.min(1,Math.max(0,i/hz-.5));
+      pos.z+=speed/hz;
+      gait.update(1/hz,pos,yaw,0,speed,speed*speed/6,.064,soles);
+    }
+    assert.equal(gait.swing,null);
+    for(const f of gait.feet){
+      assert.ok(!f.toe && !f.pitch && f.y===ANKLE);
+      assert.ok(Math.abs(angleDelta(Math.PI,f.yaw))<.24);
+    }
+  });
+}

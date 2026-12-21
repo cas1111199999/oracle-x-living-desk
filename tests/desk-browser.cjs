@@ -12,6 +12,7 @@ async function open(browser,width,height) {
   const mobile=width<600;
   const page=await browser.newPage({viewport:{width,height},isMobile:mobile,hasTouch:mobile});
   page.errors=[];
+  page.on("console",message=>{if(message.type()==="error")page.errors.push(message.text());});
   page.on("pageerror",e=>{page.errors.push(e.message);console.error(e.message);});
   if(process.env.BABYLON_DIR) {
     await page.route("https://cdn.babylonjs.com/**",r=>r.fulfill({
@@ -95,6 +96,34 @@ async function open(browser,width,height) {
 async function capture(page,tag) {
   if(evidence) await page.screenshot({path:path.join(evidence,tag+".jpg"),quality:87});
 }
+async function inspectDirector(page,width){
+  const state=()=>page.evaluate(()=>{
+    const {scene,agents}=probe.args;
+    return [agents.map(a=>a.look),scene.meshes.length,scene.materials.length,
+      scene.skeletons.length,scene.textures.length,scene.transformNodes.length,scene.animationGroups.length];
+  });
+  const before=await state();
+  await page.click("#stageOpen");
+  const names=await page.locator("#shot option").evaluateAll(all=>all.map(o=>o.value));
+  assert.equal(names.length,9);
+  for(const preset of names){
+    await page.selectOption("#shot",preset);
+    await page.waitForTimeout(90);
+    assert.ok(await page.evaluate(()=>probe.args.scene.activeCamera.position.y>=.179));
+  }
+  assert.ok(await page.evaluate(()=>[...document.querySelectorAll("#director button,#director select")]
+    .every(e=>e.getBoundingClientRect().right<=innerWidth+1)));
+  await page.fill("#intent","side view for 8 seconds");
+  await page.press("#intent","Enter");
+  assert.equal(await page.inputValue("#shot"),"sideProfile");
+  await capture(page,width+"-director");
+  await page.click("#stageExit");
+  assert.ok(await page.isHidden("#director"));
+  assert.deepEqual(await state(),before);
+  await page.click("#stageOpen");await page.keyboard.press("Escape");
+  assert.ok(await page.isHidden("#director"));
+  console.log("Director checks",width,names.length);
+}
 async function run(browser,width,height) {
   const page=await open(browser,width,height);
   await page.click("#team");
@@ -171,6 +200,7 @@ async function run(browser,width,height) {
   await page.click("#forgetBrief");
   assert.equal(await page.locator("#reports article").count(),0);
   await page.click("#briefing form button");
+  await inspectDirector(page,width);
   await page.click("#btnQuality");
   await page.check("#reduce");
   await page.click("#btnRisk");
@@ -297,7 +327,18 @@ async function wardrobe(browser) {
   });
   const base=await counts();
   const styles=["cool","brisk","strut"];
-  if(await page.evaluate(()=>!!window.deskLocomotion))styles.push("game");
+  if(await page.isVisible("#chooseMotion")){
+    const upload=data=>page.setInputFiles("#motionFile",{name:"cycles.json",
+      mimeType:"application/json",buffer:Buffer.from(JSON.stringify(data))});
+    await upload({walk:[]});
+    await page.waitForFunction(()=>document.getElementById("motionSource").textContent.includes("valid cycles"));
+    assert.equal(await page.locator('#walkStyle option[value="game"]').count(),0);
+    const tracks=Array.from({length:14},()=>Array(32).fill(0));
+    await upload({walk:tracks,run:tracks});
+    await page.waitForFunction(()=>document.getElementById("chooseMotion").hidden);
+    assert.equal(await page.inputValue("#walkStyle"),"game");
+  }
+  styles.push("game");
   for(const style of styles){
     await page.selectOption("#walkStyle",style);
     assert.equal(await page.evaluate(id=>probe.args.agents.find(a=>a.id===id).walkStyle,target),style);
@@ -330,7 +371,36 @@ async function wardrobe(browser) {
   await page.click("#openRoster");
   await page.click("#lookFollow");
   assert.ok(await page.isVisible("#leaveCinema"));
+  const originalFov=await page.evaluate(()=>probe.args.scene.activeCamera.fov);
+  await page.click("#sideView");
+  await page.waitForFunction(()=>Math.abs(probe.args.scene.activeCamera.fov-.62)<.01);
+  assert.equal(await page.getAttribute("#sideView","aria-pressed"),"true");
+  for(const width of [360,390,430]){
+    await page.setViewportSize({width,height:844});
+    assert.ok(await page.evaluate(()=>{
+      const boxes=Array.from(document.querySelectorAll("#filmBar button"),e=>e.getBoundingClientRect());
+      return boxes.every((b,i)=>b.width>0 && b.left>=0 && b.right<=innerWidth+1 &&
+        (!i || boxes[i-1].right<=b.left));
+    }),"Cinema controls at "+width);
+  }
+  await capture(page,"side-view");
+  // Emulate an orbit after a real pointer press. The automatic tracking
+  // angle must yield, while a deliberate mode change cancels the override.
+  await page.mouse.move(205,452);
+  await page.mouse.down();
+  await page.mouse.move(261,450,{steps:4});
+  await page.mouse.up();
+  const changed=await page.evaluate(()=>{
+    const c=probe.args.scene.activeCamera;
+    c.inertialAlphaOffset=0;
+    return c.alpha+=.38;
+  });
+  await page.waitForTimeout(320);
+  assert.ok(Math.abs((await page.evaluate(()=>probe.args.scene.activeCamera.alpha))-changed)<.01);
+  await page.setViewportSize({width:390,height:844});
   await page.click("#portrait");
+  assert.equal(await page.getAttribute("#sideView","aria-pressed"),"false");
+  assert.equal(await page.evaluate(()=>probe.args.scene.activeCamera.fov),originalFov);
   await page.waitForFunction(()=>probe.args.scene.activeCamera.radius<.9);
   assert.ok(await page.evaluate(()=>{
     const c=probe.args.scene.activeCamera;
@@ -412,21 +482,27 @@ async function interaction(browser) {
     });
   });
   await page.click("#team");
-  await page.waitForFunction(()=>[...probe.desk.active.values()].some(l=>
-    l.job.id==="evt-1" && l.phase==="inspect" && l.core.snapshot().progress>.33));
-  const target=await page.evaluate(()=>{
-    const l=[...probe.desk.active.values()].find(l=>l.job.id==="evt-1");
+  // Project the chart on the frame that reaches inspection. A second
+  // browser round trip can consume most of the tap window under load.
+  const target=await page.evaluate(async()=>{
     const scene=probe.args.scene,engine=scene.getEngine();
-    const layer=scene.getMeshByName(l.slot.tile.name.replace("-signal","-layer0"));
-    const v=scene.activeCamera.viewport.toGlobal(engine.getRenderWidth(),engine.getRenderHeight());
-    const p=BABYLON.Vector3.Project(layer.getAbsolutePosition(),BABYLON.Matrix.Identity(),
-      scene.getTransformMatrix(),v);
-    return {x:p.x*innerWidth/engine.getRenderWidth(),y:p.y*innerHeight/engine.getRenderHeight()};
+    const deadline=performance.now()+30000;
+    while(performance.now()<deadline){
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      const l=[...probe.desk.active.values()].find(l=>l.job.id==="evt-1");
+      if(l?.phase!=="inspect" || l.core.snapshot().progress<=.38)continue;
+      const layer=scene.getMeshByName(l.slot.tile.name.replace("-signal","-layer0"));
+      const v=scene.activeCamera.viewport.toGlobal(engine.getRenderWidth(),engine.getRenderHeight());
+      const p=BABYLON.Vector3.Project(layer.getAbsolutePosition(),BABYLON.Matrix.Identity(),
+        scene.getTransformMatrix(),v);
+      return {x:p.x*innerWidth/engine.getRenderWidth(),y:p.y*innerHeight/engine.getRenderHeight()};
+    }
+    throw Error("No inspection frame for evt-1");
   });
   await page.touchscreen.tap(target.x,target.y);
-  await page.waitForFunction(()=>[...probe.desk.active.values()].some(l=>l.slot.pinned()),null,{timeout:1700});
+  await page.waitForFunction(()=>[...probe.desk.active.values()].some(l=>l.job.id==="evt-1" && l.slot.pinned()),null,{timeout:1700});
   await page.waitForTimeout(1100);
-  assert.ok(await page.evaluate(()=>[...probe.desk.active.values()].some(l=>l.phase==="inspect" && l.slot.pinned())));
+  assert.ok(await page.evaluate(()=>[...probe.desk.active.values()].some(l=>l.job.id==="evt-1" && l.phase==="inspect" && l.slot.pinned())));
   // Click on the observed dock frame, even on a slow software renderer.
   await page.waitForFunction(()=>{
     if(![...probe.desk.active.values()].some(l=>l.phase==="docked" && l.job.id==="evt-1"))return false;

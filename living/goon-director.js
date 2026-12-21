@@ -70,21 +70,22 @@
     function stripLayer(agentId, layerNumber) {
       const agent = byId(agentId);
       if (!agent) return { ok: false, count: 0 };
-      const meshes = agent.operator?.meshes || agent.meshes || [];
+      const meshes = agent.operator?.asset?.meshes || agent.operator?.meshes || agent.meshes || [];
       const layers = discoverClothingLayers(meshes);
       const targets = layers[layerNumber] || [];
       if (!targets.length) return { ok: false, count: 0 };
 
       let bucket = hiddenMeshes.get(agentId);
       if (!bucket) {
-        bucket = new Set();
+        bucket = new Map();
         hiddenMeshes.set(agentId, bucket);
       }
       let count = 0;
       for (const m of targets) {
+        if(!bucket.has(m))bucket.set(m,m.isEnabled?.(false)??m.isVisible??m.enabled??true);
         if (typeof m.setEnabled === "function") m.setEnabled(false);
         else m.isVisible = false;
-        bucket.add(m);
+
         count++;
       }
       heat = Math.min(1, heat + 0.22);
@@ -94,11 +95,15 @@
     function setStage(agentId, stage) {
       const agent = byId(agentId);
       if (!agent || !STAGES.includes(stage)) return false;
+      if(stage==="standard"){restoreAgent(agentId);return true;}
+      restoreLayers(agentId);
       const variants = variantMapByAgent.get(agentId);
       if (variants && variants[stage] && typeof swapWardrobe === "function") {
         swapWardrobe(agentId, variants[stage]);
       } else {
         const idx = STAGES.indexOf(stage);
+        const available=discoverClothingLayers(agent.operator?.asset?.meshes||agent.operator?.meshes||[]);
+        if(!Object.values(available).some(list=>list.length))return false;
         if (idx >= 1) stripLayer(agentId, 1);
         if (idx >= 2) stripLayer(agentId, 2);
         if (idx >= 4) stripLayer(agentId, 3);
@@ -108,15 +113,19 @@
       return true;
     }
 
-    function restoreAgent(agentId) {
+    function restoreLayers(agentId) {
       const bucket = hiddenMeshes.get(agentId);
       if (bucket) {
-        for (const m of bucket) {
-          if (typeof m.setEnabled === "function") m.setEnabled(true);
-          else m.isVisible = true;
+        for (const [m,enabled] of bucket) {
+          if(m.isDisposed?.())continue;
+          if (typeof m.setEnabled === "function") m.setEnabled(enabled);
+          else m.isVisible = enabled;
         }
         bucket.clear();
       }
+    }
+    function restoreAgent(agentId){
+      restoreLayers(agentId);
       const prevLook = originalLookByAgent.get(agentId);
       if (prevLook && typeof swapWardrobe === "function" && stageByAgent.get(agentId) !== "standard") {
         swapWardrobe(agentId, prevLook);
@@ -132,9 +141,10 @@
     }
 
     function enter(optsEnter) {
+      if(active)return;
       active = true;
       for (const a of agents) {
-        if (!originalLookByAgent.has(a.id)) originalLookByAgent.set(a.id, a.look || "standard");
+        originalLookByAgent.set(a.id, a.look || "standard");
       }
       cameraDirector?.engage(true, optsEnter?.preset || "revealPan");
       onLog?.("Director", "Goon Mode active");
@@ -142,13 +152,14 @@
 
     function exit() {
       active = false;
+      disconnect();
       restoreAll();
       cameraDirector?.engage(false);
       onLog?.("Director", "Goon Mode exited · outfits restored");
     }
 
     function setCountdown(seconds, caption) {
-      if (!(seconds > 0)) {
+      if (!Number.isFinite(seconds)||seconds>180||!(seconds > 0)) {
         countdown = null;
         onCountdown?.(null);
         return;
@@ -209,7 +220,7 @@
         result.actions.push("countdown:" + secs);
       }
 
-      if (ws && ws.readyState === 1) {
+      if (ws && ws.readyState === 1 && ws.bufferedAmount<65536) {
         try {
           ws.send(JSON.stringify({
             type: "user_utterance",
@@ -226,9 +237,14 @@
       return result;
     }
 
+    function disconnect(){
+      if(ws){ws.onmessage=ws.onopen=ws.onerror=ws.onclose=null;ws.close();ws=null;}
+      wsStatus="offline";
+    }
     function connect(url = "ws://localhost:8765/director") {
       // Strictly restrict local director connections to loopback origins.
-      if (!/^wss?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(String(url))) {
+      disconnect();
+      if(!["ws://localhost:8765/director","ws://127.0.0.1:8765/director"].includes(url)){
         wsStatus = "rejected";
         return false;
       }
@@ -244,9 +260,11 @@
         ws.onerror = () => { wsStatus = "offline"; };
         ws.onmessage = (evt) => {
           try {
+            if(!active||typeof evt.data!=="string"||evt.data.length>65536)return;
             const msg = JSON.parse(evt.data);
+            opts.onPacket?.(msg);
             if (msg?.type === "director_packet" && Array.isArray(msg.actions)) {
-              for (const act of msg.actions) {
+              for (const act of msg.actions.slice(0,16)) {
                 if (act.type === "camera_set" && act.preset) cameraDirector?.setPreset(act.preset);
                 else if (act.type === "wardrobe_stage" && act.operator && act.stage) setStage(act.operator, act.stage);
                 else if (act.type === "wardrobe_strip" && act.operator && act.layer) stripLayer(act.operator, act.layer);
@@ -275,7 +293,7 @@
         if (countdown.remaining === 0) {
           const done = countdown;
           countdown = null;
-          if (ws && ws.readyState === 1) {
+          if (ws && ws.readyState === 1 && ws.bufferedAmount<65536) {
             try { ws.send(JSON.stringify({ type: "timer_event", event: "countdown_complete", caption: done.caption })); } catch {}
           }
         }
@@ -293,7 +311,7 @@
       registerVoicePack,
       setCountdown,
       sendCommand,
-      connect,
+      connect,disconnect,
       step,
       getStage: (id) => stageByAgent.get(id) || "standard",
       getVoicePack: (heroKey) => voicePacksByHero.get(heroKey) || [],

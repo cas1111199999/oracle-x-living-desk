@@ -16,7 +16,7 @@ function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) walk(full, out);
-    else out.push(full);
+    else if(entry.isFile())out.push(full);
   }
   return out;
 }
@@ -31,7 +31,9 @@ function scanDirectory(rootDir) {
     const ext = path.extname(full).toLowerCase();
     if (!MODEL_EXT.has(ext) && !AUDIO_EXT.has(ext) && !ANIM_EXT.has(ext)) continue;
     const rel = path.relative(rootDir, full).replace(/\\/g, "/");
-    const hit = catalog.matchLocalFile(rel);
+    const exact=rel.match(/(?:^|\/)mod-(\d{1,3})(?:[._/ -]|$)/i);
+    const entry=exact&&catalog.ENTRIES.find(e=>e.id===Number(exact[1]));
+    const hit=entry?{entry,score:1}:catalog.matchLocalFile(rel);
     if (!hit) {
       unmatched.push(rel);
       continue;

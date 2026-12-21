@@ -50,8 +50,8 @@
       liftNorm = swingLift(t);
       if (t < 0.28) {
         const u = 1 - smooth(t / 0.28);
-        ankle = 0.31 * u * amp;
-        ball = -0.34 * u * amp;
+        ankle = (0.09 + 0.13 * u) * amp;
+        ball = (-0.06 - 0.18 * u) * amp;
         phase = "pushoff";
       } else if (t < 0.74) {
         const u = smooth((t - 0.28) / 0.46);
@@ -60,8 +60,8 @@
         phase = "midswing";
       } else {
         const u = smooth((t - 0.74) / 0.26);
-        ankle = (-0.04 - 0.14 * u) * amp;
-        ball = 0.04 * u * amp;
+        ankle = (-0.04 - 0.10 * u) * amp;
+        ball = 0.05 * u * amp;
         phase = "heelstrike";
       }
     } else {
@@ -152,7 +152,7 @@
     },
     {
       kind: "cloth",
-      pattern: /^src_(?:m_)?(?:skirt|cape|coat|cloak|ribbon|strap|dress|hem|scarf|sash|tail)/i,
+      pattern: /^src_(?:m_)?(?:cloth|skirt|cape|coat|cloak|ribbon|strap|dress|hem|scarf|sash|tail)/i,
       halfLife: 0.15,
       maxPitch: 0.38,
       maxYaw: 0.30,

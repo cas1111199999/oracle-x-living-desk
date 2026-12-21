@@ -99,6 +99,11 @@
       <select id="walkStyle"><option value="strut">Runway</option><option value="cool">Relaxed</option><option value="brisk">Brisk</option></select>
       <button class="btn btn-cyan" type="button" id="lookFollow">Follow</button>
     </label>
+    <div class="motionPack">
+      <button class="btn" type="button" id="chooseMotion">Load motion</button>
+      <input type="file" id="motionFile" accept=".json,application/json" hidden>
+      <span id="motionSource" role="status">Use a local cycles.json file</span>
+    </div>
     <div id="lookStatus" role="status">Choose a character for this operator.</div>
   </div>
   <div id="looks"></div>
@@ -136,6 +141,7 @@
   <div class="stream">
     <div class="stream-head">
       <button class="btn" id="watch">Track relay</button>
+      <button class="btn" id="stageOpen">Goon Mode</button>
       <button class="btn" id="cinema">Cinema</button>
       <label><input type="checkbox" id="auto" checked> Auto</label>
       <label><input type="checkbox" id="reduce"> Less motion</label>
@@ -153,8 +159,32 @@
     </div>
   </div>
 
+  <section id="director" aria-label="Stage director" hidden>
+    <div class="directorTop">
+      <strong>ORACLE X <small>SIMULATION</small></strong>
+      <output id="timer"></output>
+      <button class="btn team" id="stageExit">Exit / Restore</button>
+    </div>
+    <form id="command">
+      <div class="cue">
+        <select aria-label="Performer" id="performer"></select>
+        <select aria-label="Camera preset" id="shot"></select>
+        <select aria-label="Outfit stage" id="outfit"></select>
+      </div>
+      <div class="cue">
+        <input id="intent" aria-label="Director command" maxlength="400" placeholder="Side view for 10 seconds">
+        <button type="button" id="listen" class="btn">Voice</button>
+        <button class="btn team">Send</button>
+      </div>
+      <div class="cue">
+        <button type="button" class="btn" id="connect">Connect local</button>
+        <output id="feedback" aria-live="polite">Local controls ready</output>
+      </div>
+    </form>
+  </section>
   <div id="filmBar" hidden>
     <div><span class="brand">ORACLE <em>X</em></span> <small>SIMULATION</small></div>
+    <button class="btn" id="sideView" aria-pressed="false" hidden>Side view</button>
     <button class="btn" id="portrait" aria-pressed="false" hidden>Close-up</button>
     <button class="btn" id="leaveCinema">Exit cinema</button>
   </div>
@@ -168,6 +198,11 @@
 <script src="./handoffs/handoff-core.js"></script>
 <script src="./coordination/relay-coordinator.js"></script>
 <script src="./character-handoff.js"></script>
+<script src="./living/natural-gait.js"></script>
+<script src="./living/camera-director.js"></script>
+<script src="./living/goon-director.js"></script>
+<script src="./living/variant-catalog.js"></script>
+<script src="./living/director-ui.js"></script>
 <script src="./living/strides.js"></script>
 <script src="./living/stride.js"></script>
 <script src="./living/idle.js"></script>
@@ -180,8 +215,9 @@
 <script src="./living/relays.js"></script>
 <script src="./living/wardrobe.js"></script>
 <script>
-  (() => {
+  (async () => {
     "use strict";
+    await DeskDirectorUI.catalog(window);
 
     // =========================================================================
     // 1. EVENT SCHEMA & READ-ONLY EVENT BUS (Section 11)
@@ -494,10 +530,12 @@
         }));
         this.swing = null;
         this.next = 0;
+        this.carry = 0;
       }
 
-      update(dt, root, yaw, vx, vz, remaining, narrow=0) {
+      update(dt, root, yaw, vx, vz, remaining, narrow=0, soles=null, game=0) {
         const speed = Math.hypot(vx, vz);
+        let moving=null,tick=.5;
         const cos = Math.cos(yaw), sin = Math.sin(yaw);
         for (const foot of this.feet) {
           foot.hipX = root.x + foot.side * HIP * cos;
@@ -509,34 +547,65 @@
             const foot = this.feet[i];
             const error = Math.hypot(foot.hipX - foot.x, foot.hipZ - foot.z);
             if (error < 0.042 && Math.abs(angleDelta(foot.yaw, yaw)) < 0.24) continue;
-            this.swing = { foot, x: foot.x, z: foot.z, yaw: foot.yaw, elapsed: 0,
-              duration: speed < 0.22 ? 0.18 : narrow ? Math.min(.465,.54/speed) : Math.min(0.32, 0.43 / speed) };
-            this.next = 1 - i;
+            const support=this.feet[1-i];
+            // Start with a shorter step when the feet were together. Measure
+            // the lead of the fixed foot at the exact start of this step.
+            const overrun=narrow ? this.carry : 0;
+            const ahead=((support.x-support.hipX)*vx+(support.z-support.hipZ)*vz)/Math.max(.001,speed)
+              + speed*(dt+overrun);
+            this.swing={foot,x:foot.x,z:foot.z,yaw:foot.yaw,elapsed:0,
+              travel:Math.min(.50,Math.max(.17,.25+ahead)),
+              duration:speed<.22 ? .18 : narrow ? .47 : Math.min(.32,.43/speed)};
+            this.next=1-i;
             break;
           }
         }
 
+        const carry=narrow ? this.carry : 0;
+        this.carry=0;
         if (this.swing) {
-          const step = this.swing, foot = step.foot;
-          // Finish the swing sooner if the planted leg is nearing full extension.
-          const support = this.feet[this.next];
-          const trail = Math.hypot(support.hipX - support.x, support.hipZ - support.z);
-          step.elapsed += dt * (1 + Math.max(0, trail - 0.16) * 8);
-          const t = step.elapsed + 1e-8 >= step.duration ? 1 : step.elapsed / step.duration;
-          const weight = t * t * (3 - 2 * t);
-          // Predict a half stride beyond landing. Shorten it as the agent brakes.
-          const lead = Math.min(step.duration * (1.56 - t), remaining / Math.max(speed, 0.001));
+          const step=this.swing,foot=step.foot,support=this.feet[this.next];
+          const trail=Math.hypot(support.hipX-support.x,support.hipZ-support.z);
+          // Imported rigs advance by distance, with a time limit for
+          // slow steps and turns. Preserve the original desk rig timing.
+          const period=narrow ? Math.min(step.duration,step.travel/Math.max(speed,.001)) :
+            step.duration/(1+Math.max(0,trail-.16)*8);
+          step.elapsed+=(dt+carry)*step.duration/period;
+          const phase=step.elapsed/step.duration;
+          const t=phase+1e-8>=1 ? 1 : phase;
+          if(narrow && t===1 && speed>.22 && remaining>.15)
+            this.carry=Math.max(0,phase-1)*period;
+          const weight=t*t*(3-2*t);
+          // Remove this frame's overrun from the predicted landing so
+          // the target stays still during steady travel, even at low Hz.
+          const ahead=narrow ? period*(1-phase)+Math.min(.235,.25/Math.max(.001,speed)) :
+            step.duration*(1.56-t);
+          const lead=Math.max(0,Math.min(ahead,remaining/Math.max(speed,.001)));
           const inset=foot.side*narrow*Math.min(1,speed*1.4,remaining*3);
           const tx = foot.hipX + vx * lead - cos*inset, tz = foot.hipZ + vz * lead + sin*inset;
           foot.x = step.x + (tx - step.x) * weight;
           foot.z = step.z + (tz - step.z) * weight;
           foot.yaw = lerpAngle(step.yaw, yaw, weight);
-          const lift = Math.min(0.105, 0.038 + Math.hypot(tx - step.x, tz - step.z) * 0.09);
-          foot.y = ANKLE + lift * 16 * t * t * (1-t) * (1-t);
-          // Toe trails on lift, heel leads on descent. Fade at both
-          // contacts and bound pitch by the actual swing clearance.
-          foot.pitch = (foot.y-ANKLE)*3.6*Math.cos(Math.PI*t);
+          const distance=Math.hypot(tx-step.x,tz-step.z);
+          moving=foot;
+          tick=t;
+          foot.distance=distance;
+          const lift=Math.min(narrow?.09:.105,.038+distance*.09);
+          foot.y=ANKLE+lift*DeskNaturalGait.swingLift(t);
+          foot.pitch=foot.toe=0;
           if (t === 1) this.swing = null;
+        }
+        // The world anchor remains immutable during stance. Roll a separate
+        // ankle target about the heel or ball BEFORE solving either leg.
+        for(let i=0;i<2;i++){
+          const f=this.feet[i],pose=f.pose ||= {};
+          Object.assign(pose,{x:f.x,z:f.z,y:f.y,yaw:f.yaw,side:f.side,pitch:0,toe:0});
+          if(!narrow)continue;
+          const shoe=soles?.[i]||{depth:.11,reach:.115};
+          const swinging=moving===f;
+          const roll=DeskNaturalGait.footRoll({isSwinging:swinging,progress:tick,speed,
+            heelPitchOffset:shoe.heelPitchOffset||0});
+          pose.y=ANKLE+DeskStride.rollFoot(pose,shoe,tick,f.distance||0,speed,game,roll,swinging);
         }
         // Lower the hips when a planted leg is near extension.
         let ceiling = Infinity;
@@ -572,14 +641,16 @@
       BABYLON.Quaternion.FromUnitVectorsToRef(down, direction, mesh.rotationQuaternion);
     }
 
-    function poseLeg(leg, foot, hipY, yaw) {
+    function poseLeg(leg, foot, hipY, yaw, narrowWalk=0) {
       const hip = new BABYLON.Vector3(foot.hipX, hipY, foot.hipZ);
       const ankle = new BABYLON.Vector3(foot.x, foot.y, foot.z);
       const axis = ankle.subtract(hip);
       const bend = Math.sqrt(Math.max(0, SEGMENT ** 2 - axis.lengthSquared() * 0.25));
       axis.normalize();
       // Project the facing direction onto the knee plane so both knees flex forward.
-      const forward=yaw+.09*foot.side;
+      // Widen the knee pole on a narrow crossing step without moving
+      // the planted ankle or changing either segment length.
+      const forward=yaw+(.09+.105*narrowWalk)*foot.side;
       const pole = new BABYLON.Vector3(Math.sin(forward), 0, Math.cos(forward));
       pole.subtractInPlace(axis.scale(BABYLON.Vector3.Dot(axis, pole))).normalize();
       const knee = leg.knee.position;
@@ -595,7 +666,19 @@
     // Small contact shadows make the support foot legible on a flat deck.
     const contactMat = new BABYLON.StandardMaterial("contact",scene);
     contactMat.disableLighting = true;
-    contactMat.alpha = .45;
+    // Share a soft penumbra across all feet. Fade as the sole lifts.
+    const footprint = new BABYLON.DynamicTexture("footprint",64,scene,false);
+    const ink=footprint.getContext();
+    const falloff=ink.createRadialGradient(32,32,0,32,32,32);
+    falloff.addColorStop(0,"#ffffffff");
+    falloff.addColorStop(.46,"#ffffffbb");
+    falloff.addColorStop(1,"#ffffff00");
+    ink.fillStyle=falloff;
+    ink.fillRect(0,0,64,64);
+    footprint.hasAlpha=true;
+    footprint.update();
+    contactMat.opacityTexture=footprint;
+    contactMat.alpha=.72;
     function contactShadow(name) {
       const disc = BABYLON.MeshBuilder.CreateDisc(name,{radius:1,tessellation:18,sideOrientation:BABYLON.Mesh.DOUBLESIDE},scene);
       disc.material = contactMat;
@@ -857,13 +940,13 @@
         if (!remaining) this.strideSpeed = 0;
         const yaw = this.root.rotation.y;
         const narrow=this.operator?.local && !relays.reduced ? .03+.034*this.motion.style : 0;
-        let ceiling = this.gait.update(dt, this.root.position, yaw, vx, vz, remaining,narrow);
+        let ceiling = this.gait.update(dt, this.root.position, yaw, vx, vz, remaining,narrow,this.operator?.soles,this.motion.game);
         const m=this.motion.step(dt,this,relays.reduced);
         const pos=this.root.position;
         // Derive both hip sockets from the same pelvis rotation used by the skin.
         m.x=pos.x+Math.cos(yaw)*m.shift;
         m.z=pos.z-Math.sin(yaw)*m.shift;
-        for(const f of this.gait.feet){
+        for(const {pose:f} of this.gait.feet){
           const lateral=f.side*HIP*Math.cos(m.roll);
           f.hipX=m.x+lateral*Math.cos(yaw+m.twist);
           f.hipZ=m.z-lateral*Math.sin(yaw+m.twist);
@@ -895,16 +978,25 @@
         this.pulse = null;
         this.breath += dt * 1.8;
         const lift = left.y + right.y - 2 * ANKLE;
-        const height = 0.933 + m.lift + gesture.breathOffset + 0.005 * Math.sin(this.breath) + lift * 0.23;
-        this.pelvis.position.y = Math.min(ceiling, ease(this.pelvis.position.y, height, blend));
+        const height = .933 + m.lift + gesture.breathOffset + .005*Math.sin(this.breath) + lift*.23;
+        // Prepare for double support before the leading leg reaches its limit.
+        const support=Math.cos(m.phase*Math.PI/16)**2;
+        const arc=.923-.034*support+.32*m.lift;
+        const rest=ease(this.pelvis.position.y,height,blend);
+        // Bound the initial drop as a turn becomes a walking stride.
+        // The extension limit still takes priority over smoothing.
+        const requested=ease(rest,arc,m.walk);
+        const ramp=m.game && m.walk ? Math.max(requested,this.pelvis.position.y-.33*dt) : requested;
+        this.pelvis.position.y=Math.min(ceiling,ramp);
         for (let i = 0; i < 2; i++) {
-          const foot = this.gait.feet[i], shadow = this.shadows[i];
-          poseLeg(this.legs[i], foot, this.pelvis.position.y+foot.rise, yaw);
+          const foot = this.gait.feet[i].pose, shadow = this.shadows[i];
+          poseLeg(this.legs[i], foot, this.pelvis.position.y+foot.rise, yaw,m.walk*m.style);
           const boot = this.legs[i].boot;
           shadow.position.set(boot.position.x,.003,boot.position.z);
           shadow.rotation.y = foot.yaw;
-          const size = Math.max(.4,1-4*(foot.y-ANKLE));
-          shadow.scaling.set(.113*size,.196*size,1);
+          const airborne=smooth((foot.y-ANKLE)/.09);
+          shadow.visibility=1-.8*airborne;
+          shadow.scaling.set(.112+.022*airborne,.205+.03*airborne,1);
         }
         this.armL.rotation.x = ease(this.armL.rotation.x, swing + gesture.leftArmPitch-.18*(this.response?.emphasis||0), blend);
         this.upperArmR.rotation.x = ease(this.upperArmR.rotation.x, -swing, blend);
@@ -940,7 +1032,7 @@
       const file = localFile || new File([OperatorRig.build(agent.colorHex)], "operator.glb", { type:"model/gltf-binary" });
       const asset = await BABYLON.SceneLoader.LoadAssetContainerAsync("", file, scene, null, ".glb");
       try {
-        if (ticket !== agent.ticket) return asset.dispose();
+        if (ticket !== agent.ticket) {asset.dispose();return false;}
         if ((agent.relay||agent.state==="reach") && localFile) throw Error("Wait for the relay to finish before swapping rigs.");
         for (const group of [...asset.animationGroups]) {
           group.stop();
@@ -980,8 +1072,8 @@
             ready?m.chestRoll-m.roll:0);
           rotate("RightHand",-.13*stance,.12*stance+.64*v[11],.09*stance);
           rotate("LeftHand",.13*stance,-.08*stance+.64*v[10],.08*stance);
-          rotate("Head",agent.head.rotation.y-(ready?m.chestYaw*.68:0),agent.head.rotation.x+.04*Math.abs(stance),
-            ready?m.tilt-m.chestRoll:0);
+          rotate("Head",agent.head.rotation.y+(ready?m.wave.headCounterYaw:0),agent.head.rotation.x+.04*Math.abs(stance),
+            ready?m.tilt+m.wave.headCounterRoll:0);
           if (joint.Visor) joint.Visor.scaling.y = agent.visor.scaling.y;
           const w=ready?m.walk:0;
           rotate("LeftUpperArm",.12*stance,agent.armL.rotation.x*(1-.72*w)+v[6]+.17*stance);
@@ -1009,10 +1101,10 @@
             const prefix = i ? "Right" : "Left";
             const thigh = leg.thigh.rotationQuaternion.multiply(facing);
             const shin = leg.shin.rotationQuaternion.multiply(facing);
-            const pitch=localFile&&!relays.reduced ? agent.gait.feet[i].pitch||0 : 0;
+            const pitch=localFile&&!relays.reduced ? agent.gait.feet[i].pose?.pitch||0 : 0;
             const boot = Q.RotationYawPitchRoll(leg.boot.rotation.y,pitch,0);
             const toe=i?"src_ball_l":"src_ball_r";
-            if(joint[toe])rotate(toe,0,-.55*Math.max(0,pitch));
+            if(joint[toe])rotate(toe,0,localFile&&!relays.reduced ? agent.gait.feet[i].pose?.toe||0 : 0);
             joint[prefix+"Thigh"].rotationQuaternion = Q.Inverse(pelvis).multiply(thigh);
             joint[prefix+"Shin"].rotationQuaternion = Q.Inverse(thigh).multiply(shin);
             joint[prefix+"Foot"].rotationQuaternion = Q.Inverse(shin).multiply(boot);
@@ -1028,8 +1120,9 @@
         agent.shoulderR.position.y += lift;
         agent.forearmR.position.copyFrom(joint.RightForearm.position);
         agent.hand.position.copyFrom(joint.RightHand.position);
-        agent.operator = { joint, sync, asset, local: !!localFile, expression };
-        previous?.asset.dispose();
+        agent.operator = { joint, sync, asset, local: !!localFile, expression, soles:DeskStride.soles(joint) };
+        if(previous && agent.savedLook?.operator===previous)previous.asset.removeAllFromScene();
+        else previous?.asset.dispose();
         return true;
       } catch (error) {
         asset.dispose();
@@ -1040,7 +1133,7 @@
     const briefing=DeskBriefing.attach(agents,a=>{
       if(a!==following)rows[agents.indexOf(a)].click();
       setCinema(true);
-      frameFace(true);
+      frameOperator("face");
     },()=>relays.reduced);
     const relays = DeskRelays.create({scene,agents,stations,solve:armAngles,log:logMsg,briefing});
     // Subscribe Agents to Simulated Event Bus
@@ -1136,25 +1229,40 @@
       nextAuto=performance.now()+30000;
     };
     const portRings=scene.meshes.filter(m=>/^(source|dock)_/.test(m.name));
-    let cinema=false,portrait=false;
-    const normalNear=camera.minZ,normalBeta=camera.upperBetaLimit;
-    function frameFace(on){
-      portrait=!!(on&&cinema&&following);
+    let cinema=false,portrait=false,profile=false,manualUntil=0;
+    const normalNear=camera.minZ,normalBeta=camera.upperBetaLimit,normalFov=camera.fov;
+    function frameOperator(view){
+      portrait=!!(view==="face"&&cinema&&following);
+      profile=!!(view==="side"&&cinema&&following);
+      manualUntil=0;
+      ui("sideView").hidden=!cinema||!following;
+      ui("sideView").setAttribute("aria-pressed",String(profile));
+      ui("sideView").textContent=profile?"Front view":"Side view";
+      if(!profile)camera.fov=normalFov;
       ui("portrait").hidden=!cinema||!following;
       ui("portrait").setAttribute("aria-pressed",String(portrait));
       ui("portrait").textContent=portrait?"Full body":"Close-up";
       camera.lowerRadiusLimit=portrait?.45:cinema?1.25:2.8;
-      camera.upperBetaLimit=portrait?1.65:normalBeta;
+      camera.upperBetaLimit=portrait?1.65:profile?1.55:normalBeta;
       camera.minZ=portrait?.035:normalNear;
     }
-    ui("portrait").onclick=()=>frameFace(!portrait);
+    ui("portrait").onclick=()=>frameOperator(portrait?"front":"face");
+    ui("sideView").onclick=()=>frameOperator(profile?"front":"side");
+    // Direct manipulation temporarily owns the orbit. Keep tracking the
+    // operator's position so a walking character stays in the frame.
+    function manualOrbit(){
+      if(profile)manualUntil=performance.now()+9000;
+    }
+    canvas.addEventListener("pointerdown",manualOrbit);
+    canvas.addEventListener("pointermove",e=>{if(e.buttons)manualOrbit();});
+    canvas.addEventListener("wheel",manualOrbit,{passive:true});
     function setCinema(on){
       cinema=on && !relays.reduced;
       document.body.classList.toggle('cinematic',cinema);
       ui('filmBar').hidden=ui('filmCaption').hidden=!cinema;
       for(const ring of portRings)ring.isVisible=!cinema;
-      frameFace(false);
       if(!cinema)briefing.stop();
+      frameOperator("front");
       if(cinema){
         if(!following) {
           if(!relays.busy) team();
@@ -1172,6 +1280,7 @@
     function less(value) {
       ui('cinema').disabled=value;
       if(cinema&&value)setCinema(false);
+      if(value)ui("stageExit")?.click();
       ui("reduce").checked=value;
       relays.mode(value);
       if(value) {
@@ -1259,10 +1368,30 @@
     function caption(text) {
       if(ui('filmCaption').textContent!==text)ui('filmCaption').textContent=text;
     }
+    const stage=DeskDirectorUI.attach({agents,scene,camera,canvas,relays,briefing,solve:armAngles,
+      focused:()=>following,log:logMsg,leave:()=>{if(cinema)setCinema(false);}});
     function followRelay(dt) {
       const l=[...relays.active.values()].find(l=>l.job.kind==="market.signal") || relays.active.values().next().value;
       if(cinema&&following) {
-        caption(following.name+"   /   "+following.role);
+        const gait=following.motion;
+        const take=following.operator?.local&&following.walkStyle==="game"&&gait.game>.001 ?
+          (gait.accent.replace("left","Left turn").replace("right","Right turn").replace("stop","Stop")||
+            (gait.walk>.15?(following.strideSpeed>1.71?"Game run":"Game walk"):"")):"";
+        caption(following.name+"   /   "+(take||following.role));
+        if(profile){
+          const w=1-Math.exp(-5*dt);
+          camera.target.y+=(.91-camera.target.y)*w;
+          if(performance.now()<manualUntil)return;
+          // Look across the local forward vector. Track the short arc
+          // through ±π and allow room for the complete stride on phones.
+          const aspect=canvas.clientHeight/canvas.clientWidth;
+          const radius=Math.max(canvas.clientHeight<500 ? 4.8 : 3.85,1.88*aspect);
+          camera.alpha+=angleDelta(camera.alpha,Math.PI-following.root.rotation.y)*w;
+          camera.beta+=(1.475-camera.beta)*w;
+          camera.radius+=(radius-camera.radius)*w;
+          camera.fov+=(.62-camera.fov)*w;
+          return;
+        }
         if(portrait){
           // Frame the linked head after IK. Don't change gaze, time or custody
           // to suit the camera. A short near plane keeps facial detail visible.
@@ -1356,7 +1485,7 @@
         }
       }
       if (agents.some(a=>a.loading) || raw>.45) nextAuto=Math.max(nextAuto,now+2400);
-      intention(now);
+      if(!stage.active)intention(now);
       relays.before();
 
       schedulerAcc += dt;
@@ -1371,10 +1500,11 @@
         briefing.step(dt/steps,relays.reduced);
         agents.forEach(a=>a.update(dt/steps,agents));
         relays.update(dt/steps);
+        stage.animate(dt/steps);
         for(const agent of agents) agent.operator?.expression?.step(dt/steps,relays.reduced);
       }
-      followRelay(dt);
-      if (following && !portrait) {
+      if(!stage.step(dt))followRelay(dt);
+      if (following && !portrait && !stage.active) {
         const p = following.root.position;
         const target = camera.target;
         const w = 1 - Math.exp(-10*dt);
@@ -1429,7 +1559,7 @@
       engine.resize();
       const nextRadius = overviewRadius();
       camera.upperRadiusLimit = Math.max(16, nextRadius);
-      if (following && !cinema) camera.radius = followRadius();
+      if (following && !cinema && !stage.active) camera.radius = followRadius();
       else if (Math.abs(camera.radius - fittedRadius) < 0.01) camera.radius = nextRadius;
       fittedRadius = nextRadius;
     });

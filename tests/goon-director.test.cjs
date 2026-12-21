@@ -72,3 +72,18 @@ test("connect rejects non-loopback remote WebSocket origins", () => {
   assert.equal(dir.connect("wss://remote.example.com/director"), false);
   assert.equal(dir.wsStatus, "rejected");
 });
+
+test("live assets restore entry outfit and previously disabled layers",()=>{
+  const agent=makeAgent("a"),mesh=agent.operator.meshes[2],calls=[];
+  mesh.enabled=false;
+  agent.operator={asset:agent.operator};
+  const d=Goon.create({agents:[agent],swapWardrobe:(id,key)=>calls.push(key)});
+  agent.look="evening";
+  d.enter();
+  d.stripLayer("a",2);
+  d.registerVariants("a",{skimpy:"local"});
+  d.setStage("a","skimpy");
+  d.exit();d.exit();
+  assert.equal(mesh.enabled,false);
+  assert.deepEqual(calls,["local","evening"]);
+});

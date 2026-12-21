@@ -1,0 +1,17 @@
+private-assets/
+private-catalog.json
+voice-manifest.json
+node_modules/
+.runtime/
+evidence/
+*.glb
+*.fbx
+*.psk
+*.pskx
+*.psa
+*.pak
+*.wem
+*.bnk
+*.wav
+*.ogg
+*.mp3

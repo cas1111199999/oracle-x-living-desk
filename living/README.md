@@ -171,3 +171,37 @@ This implementation builds on PR #11 without merging its branch. Sources pinned 
 | Props and state verification | Only coordinator-confirmed station arrivals generate records. Recovered tiles produce none. Review never emits an event, acquires a lease or duplicates a tile. | Generated PBR objects and general affordance inference remain research. Noel can extend contact tests to new object shapes. |
 
 The dashboard tests exercise both viewport sizes and camera review. Private runs also drive linked jaw nodes using mock browser speech callbacks. Device speech synthesis and real iPhone timing need device verification. To roll back the briefing layer, revert its single integration commit or restore private version 4. Version 4 predates the wrist fix from PR #12.
+## Foot contact and side view
+
+This pass adapts the push-off, swing, heel landing and camera ideas in [Gemini's staging guide](https://github.com/cas1111199999/oracle-x-living-desk/blob/603f3d31f560b6710b4937d0a9315702796de7f1/docs/ANIMATION-FIDELITY-AND-STAGING-GUIDE.md). It uses the existing stride curves. No new animation clip is required.
+
+* Choose **Wardrobe → operator → Follow → Side view**. The camera follows the operator's heading at a field of view of 0.62 radians. Drag or zoom to take over the orbit for nine seconds. **Front view** restores normal tracking. **Close-up** and **Exit cinema** also clear the override.
+* Imported operators plan by distance, with a short first step, a half-metre target at cruising speed and a time limit for slow turns. Unused frame time carries into the next moving step. The hips lower as the second foot approaches the floor.
+* The compiler mirrors the source side names. Both foot chains must have plausible ankle-to-ball offsets before foot roll is enabled. The planner shifts the ankle before leg IK and bends the toe back during push-off. The heel and toe tip offsets approximate the test shoe. Unknown chains keep the original lift curve. A shared radial texture softens the contact shadows.
+* Run `node --test tests/gait.test.cjs` for clearance, braking, turns and the six-second straight walk at 1.145 m/s. That walk lands 14 times at 20, 30, 60 and 120 Hz. The browser suite checks the side view, manual override and mobile control layout.
+
+A separate private comparison sampled one extended rig at 30 Hz for six seconds. Across 438 weighted vertices per sole, the lowest sample stayed 0.6 mm above the floor. Peak clearance fell from 102.6 to 52.1 mm and the largest downward hip change between frames fell from 25.15 to 8.33 mm. Other footwear, turning contacts and physical phone performance need separate checks. Keep the rig and renders private. Revert this commit to restore the previous planner and camera together.
+
+## Local wardrobe and director (PR #13 integration)
+
+Use Node 22 or newer. Install the pinned renderer, offline conversion dependencies and optional WebSocket transport in the repository.
+
+```sh
+npm install --no-save --ignore-scripts babylonjs@9.40.0 babylonjs-loaders@9.40.0 three@0.170.0 sharp meshoptimizer ws@8
+mkdir -p .runtime
+cp node_modules/babylonjs/babylon.js node_modules/babylonjs-loaders/babylonjs.loaders.min.js .runtime/
+node tools/prepare-collection.cjs /path/to/extracted-collection
+node tools/serve-local.cjs
+```
+
+Open http://127.0.0.1:8080/ and choose a character under Wardrobe. For deterministic matches put files under mod-N/ where N is a numeric catalog ID. A name match is a suggestion. Inspect the private ingest report before use. Input may also live in private-assets/inbox. The CLI handles compatible GLBs, static ActorX models with adjacent textures, and playable WAV, OGG and MP3. It reports archives, Wwise banks, FBX, MVP timelines and unsupported layouts for offline extraction or conversion. Never publish the source folder, generated manifest, recordings or compiled files. The 168 entries are metadata. A test exercises every ID with synthetic filenames.
+
+The loopback server loads desk-private.js when present. Optionally set window.deskCatalogUrl before the dashboard scripts to a trusted private HTTPS private-catalog.json on a phone. The host must grant CORS for the page and serve its own media URLs. Use short-lived signed URLs, including each asset. Never embed permanent keys. Localhost always refers to the device running the browser.
+
+Goon Mode uses the selected operator and supports all nine presets. Try “group orbit for 8 seconds”. Local speech recognition requires an installed language pack and browser support. Exit / Restore, Escape and hiding the tab clear temporary layers. A stage requires a matching local outfit or separate clothing meshes. Camera movement yields for nine seconds on manual input. No control sends orders or changes simulation custody.
+
+To include the optional transitions use the following offline command and choose Load motion in Wardrobe. The first two files provide the synchronized torso and arm tracks plus a measured ankle excursion for each side. The last three add bounded pose changes after subtracting initial and final positions, so navigation retains the actual heading. The two-input format remains supported.
+
+```sh
+node tools/prepare-locomotion.cjs Walk_Fwd_C.psa Run_Fwd_C.psa private-assets/cycles.json Stop_Fwd_C.psa Turn_L90_C.psa Turn_R90_C.psa
+```

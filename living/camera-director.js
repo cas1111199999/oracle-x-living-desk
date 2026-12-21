@@ -188,7 +188,7 @@
     let speakerId = null;
 
     function engage(on, initialPreset) {
-      active = !!on;
+      active = !!on;pauseTimer=0;
       if (initialPreset && PRESETS[initialPreset]) {
         presetName = initialPreset;
         elapsed = 0;
@@ -199,7 +199,7 @@
     }
 
     function setPreset(name) {
-      if (!PRESETS[name]) return false;
+      if (!Object.hasOwn(PRESETS,name)) return false;
       presetName = name;
       elapsed = 0;
       pauseTimer = 0;

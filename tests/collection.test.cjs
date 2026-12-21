@@ -1,0 +1,40 @@
+const {test}=require("node:test"),assert=require("node:assert/strict");
+const fs=require("node:fs"),path=require("node:path"),os=require("node:os");
+const {prepare}=require("../tools/prepare-collection.cjs");
+const {createServer}=require("../tools/serve-local.cjs");
+const {ENTRIES}=require("../living/variant-catalog.js");
+const {scanDirectory}=require("../tools/ingest-collection.cjs");
+require("../living/director-ui.js");
+test("all 168 explicit paths index deterministically and blocked formats stay unserved",async t=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"catalog-"));
+  t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+  const src=path.join(tmp,"input"),out=path.join(tmp,"out");fs.mkdirSync(src);
+  for(const e of ENTRIES)fs.writeFileSync(path.join(src,"mod-"+e.id+(e.kind==="audio"?".wav":".pak")),"fixture");
+  fs.writeFileSync(path.join(src,"mod-17.glb"),"bad");
+  const manifest=scanDirectory(src);
+  assert.equal(new Set(manifest.matched.map(e=>e.id)).size,168);
+  const result=await prepare(src,out);
+  assert.equal(result.assets.length,ENTRIES.filter(e=>e.kind==="audio").length);
+  assert.equal(result.assets.length+result.skipped.length,169);
+  assert.ok(!fs.readFileSync(path.join(out,"desk-private.js"),"utf8").includes(tmp));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out,"private-catalog.json"))).assets.length,result.assets.length);
+});
+test("loopback serves dashboard and rejects tooling, raw files and manifests with paths",async t=>{
+  const server=createServer();
+  await new Promise(ok=>server.listen(0,"127.0.0.1",ok));
+  t.after(()=>server.close());
+  const base="http://127.0.0.1:"+server.address().port;
+  for(const url of ["/","/living/natural-gait.js"])assert.equal((await fetch(base+url)).status,200);
+  for(const url of ["/.git/config","/tools/prepare-rig.cjs","/private-assets/inbox/bad.psk","/private-assets/ingest-report.json"])
+    assert.equal((await fetch(base+url)).status,404);
+  assert.equal((await fetch(base,{method:"POST"})).status,405);
+});
+test("phone manifest confines voice and rig URLs to its own origin",async t=>{
+  global.location=new URL("https://example.org/");
+  t.after(()=>delete global.location);
+  const env={deskPrivate:{assets:["hero.glb","https://foreign.invalid/x.glb","clip.wav"].map((url,i)=>({
+    hero:"test",key:"mod-"+i,url,type:i===2?"voice":"model"}))}};
+  await DeskDirectorUI.catalog(env);
+  assert.equal(env.deskLooks.length,1);
+  assert.equal(env.deskVoices.test.length,1);
+});

@@ -120,6 +120,22 @@ async function convert(input,dir,output) {
       .multiply(new M().makeTranslation(-a.x,-a.y,-a.z)).toArray();
   })),'MAT4',16);
   const byFile=new Map(),overrides=fs.existsSync(path.join(dir,'maps.json'))?JSON.parse(fs.readFileSync(path.join(dir,'maps.json'))):{};
+  // Explicit maps only. ORM is linear RGB with occlusion in R, roughness
+  // in G and metallic in B. Share it between the two glTF texture slots.
+  async function detail(file,flip){
+    if(typeof file!=="string"||!file||path.basename(file)!==file||!file.endsWith(".png"))
+      throw Error("Expected a local PNG material map");
+    const key=JSON.stringify(["detail",file,flip]);
+    if(!byFile.has(key)){
+      const src=sharp(path.join(dir,file)).resize({width:768,height:768,fit:"inside",
+        withoutEnlargement:true}).toColourspace("srgb").removeAlpha();
+      if(flip)src.linear([1,-1,1],[0,255,0]);
+      const bytes=await src.png().toBuffer();
+      byFile.set(key,textures.length);
+      textures.push({source:images.push({mimeType:"image/png",bufferView:put(bytes)})-1});
+    }
+    return byFile.get(key);
+  }
   let triangles=0;
   for(const pr of g.meshes[0].primitives) {
     const name=g.materials[pr.material].name, mat=Object.hasOwn(overrides,name)?overrides[name]:{};
@@ -159,6 +175,19 @@ async function convert(input,dir,output) {
       pbr.baseColorTexture=surface.emissiveTexture={index:byFile.get(key)};
       surface.emissiveFactor=pbr.baseColorFactor.slice(0,3).map(x=>x*.4);
     }else if(!mat.tint)console.warn('No diffuse map for',name);
+    if(mat.normal){
+      const scale=mat.normalScale??1;
+      if(!Number.isFinite(scale)||scale<0||scale>2)throw Error("Bad normal strength");
+      surface.normalTexture={index:await detail(mat.normal,mat.flipGreen!==false),scale};
+    }
+    if(mat.orm){
+      const strength=mat.occlusionStrength??1;
+      if(!Number.isFinite(strength)||strength<0||strength>1)throw Error("Bad occlusion strength");
+      const index=await detail(mat.orm,false);
+      surface.occlusionTexture={index,strength};
+      pbr.metallicRoughnessTexture={index};
+      pbr.metallicFactor=pbr.roughnessFactor=1;
+    }
     const a=pr.attributes,ps=read(a.POSITION,3),ns=read(a.NORMAL,3),uv=read(a.TEXCOORD_0,2),js=read(a.JOINTS_0,4),ws=read(a.WEIGHTS_0,4);
     for(let i=0;i<ps.length/3;i++){
       let sum=0;

@@ -46,10 +46,32 @@
     const current=()=>agents.find(a=>a.id===select.value);
     for(const a of agents)select.add(new Option(a.name+" · "+a.role,a.id));
     const style=ui("walkStyle");
-    if(root.DeskStride.install(root.deskLocomotion)){
+    const choose=ui("chooseMotion"),input=ui("motionFile"),source=ui("motionSource");
+    function install(data){
+      if(!root.DeskStride.install(data))return false;
       style.add(new Option("Game walk","game"));
-      for(const a of agents)a.walkStyle="game";
+      source.textContent=data.transitions?"Game motion · walk, run, stop and both turns":"Game motion · walk and run";
+      choose.hidden=true;
+      return true;
     }
+    if(install(root.deskLocomotion))for(const a of agents)a.walkStyle="game";
+    choose.onclick=()=>input.click();
+    input.onchange=async()=>{
+      const file=input.files[0],a=current();
+      if(!file||choose.hidden||choose.disabled)return;
+      choose.disabled=true;
+      try{
+        if(file.size>65536||!install(JSON.parse(await file.text())))throw Error();
+        a.walkStyle="game";
+        say(a.name+" · Game walk selected. Use an imported rig to see the motion.");
+        render();
+      }catch{
+        source.textContent="Choose a valid cycles.json up to 64 KiB.";
+      }finally{
+        choose.disabled=false;
+        input.value="";
+      }
+    };
     style.onchange=()=>{current().walkStyle=style.value;};
     function render(){
       const a=current();
@@ -77,6 +99,7 @@
     select.onchange=render;
     ui('closeRoster').onclick=()=>picker.close();
     async function swap(a,id){
+      const epoch=a.lookEpoch||0;
       a.loading=true;
       const row=catalog.find(x=>x[0]===id);
       try{
@@ -86,7 +109,7 @@
           file=cache.get(id);
           if(!file){
             const url=new URL(row[3],location.href);
-            if(url.origin!==location.origin)throw Error("Only same-origin looks allowed");
+            if(url.origin!==location.origin&&url.origin!==root.deskAssetOrigin)throw Error("Only same-origin looks allowed");
             const response=await fetch(url,{redirect:"error",signal:AbortSignal.timeout(30000)});
             if(!response.ok)throw Error("Model unavailable");
             const checked=await validate(await response.blob());
@@ -96,9 +119,12 @@
             cache.set(id,file);
           }
         }
-        if(a.pendingLook&&a.operator)return;
+        if(epoch!==(a.lookEpoch||0)||a.pendingLook&&a.operator)return;
         if(await equip(a,file)){
           a.look=id;
+          const offset=row?.[5]?.heelPitchOffset;
+          if(Number.isFinite(offset)&&Math.abs(offset)<=.35)
+            for(const sole of a.operator.soles||[])sole.heelPitchOffset=offset;
           a.operator.idle=root.DeskIdle.bind(root.deskIdles?.[id],a.operator.joint);
           if(a.id===select.value)say(a.name+" · "+row[1]+" equipped");
         }
