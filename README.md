@@ -85,7 +85,7 @@ Confirmed animation directories:
 
 Archive author documentation: https://docs.google.com/document/d/1wRDAv60yRVnfUY8MlDQS6QS7NEicaYT1iNHKUpU3bvM/edit and https://docs.google.com/document/d/1kILgW3g-XpZu2B7C2RuZ2PMHtnBS0TqXUpWf_xX15KU/edit
 
-The uploaded Psylocke ZIP was inspected previously: 52 files, including 24 PNG, 23 JSON, 2 FBX, 2 PSKX and 1 PSK. This establishes asset types, not rig compatibility. The base character folders for Psylocke, Luna Snow and Invisible Woman did not expose obvious animation directories in the inspected listings. Emma Frost did. Full gameplay locomotion is not yet located. Do not assume the archive contains every game animation.
+The uploaded Psylocke ZIP was inspected previously: 52 files, including 24 PNG, 23 JSON, 2 FBX, 2 PSKX and 1 PSK. This establishes asset types, not rig compatibility. The base character folders for Psylocke, Luna Snow and Invisible Woman did not expose obvious animation directories in the inspected listings. Emma Frost did. Update from PR #10 — the separate Season 7.5 Animations directory contains forward locomotion, stop and turn PSA files. The [rig and motion notes](living/README.md#private-gameplay-motion) describe the partial retarget and limits on character attribution. Do not assume the archive contains every game animation.
 
 ## 7. Asset preparation pipeline
 
