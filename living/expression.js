@@ -45,8 +45,7 @@
       }
     }
     const eyes=[], hands=[];
-    const hair=Object.entries(j).filter(([name])=>/^src_(?:M_)?Hair_(?:Root_|Back_)/i.test(name))
-      .map(([,node])=>node).filter(n=>!/^src_.*Hair/i.test(n.parent?.name||''));
+    const secondary=DeskNaturalGait.createSecondarySolver(j);
     const identity=Q.Identity();
     const part=(bone,q,amount)=>{
       if(bone&&q)Q.SlerpToRef(identity,q,amount,bone.rotationQuaternion ||= Q.Identity());
@@ -112,11 +111,24 @@
       if(native){
         // Spine is already parented to the full chest driver. Cancel the
         // excess at its base, then restore the rotation along the chain.
-        if(spine.every(Boolean))for(let i=0;i<5;i++)part(spine[i],j.Spine.rotationQuaternion,
-          reduced?0:[-.82,.19,.23,.23,.17][i]);
+        const m=agent.motion;
+        if(spine.every(Boolean)){
+          const free=!reduced && agent.state!=="reach" && (!r || action==="approach");
+          const wave=DeskNaturalGait.spineWave({phase:m.phase,walkWeight:m.walk,stance:m.side,
+            speed,pelvisYaw:m.twist,pelvisRoll:m.roll,chestYaw:m.chestYaw,chestRoll:m.chestRoll,
+            reduced:!free});
+          for(const [i,segment] of wave.segments.entries()){
+            spin(spine[i],segment.yaw,segment.pitch+(i===0?wave.pelvisPitch:0),segment.roll);
+            if(i===0 && free)spine[i].rotationQuaternion=Q.Inverse(j.Spine.rotationQuaternion)
+              .multiply(spine[i].rotationQuaternion);
+          }
+          if(free)spin(j.Head,agent.head.rotation.y+wave.headCounterYaw,
+            agent.head.rotation.x+.04*Math.abs(m.side),m.tilt+wave.headCounterRoll);
+        }
         for(const bone of neck)part(bone,j.Head.rotationQuaternion,reduced?0:.32);
-        for(const bone of hair)spin(bone,-.45*drag,.51*tail,.31*drag);
       }
+      for(const link of secondary.step(dt,{speed,pelvisY:agent.pelvis.position.y,yaw:current,recoil:tug},reduced))
+        spin(link.node,link.yaw,link.pitch,link.roll);
       const want=!r ? .25 : r.grip??0;
       grip+=fast*(want-grip);
       if(reduced)grip=0;

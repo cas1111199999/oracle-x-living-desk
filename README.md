@@ -258,3 +258,30 @@ Inspect the current repository and this specification. Deliver a concrete V0.1 a
 ## 17. Definition of success
 
 A user opens Oracle X on their phone and sees a responsive, useful trading dashboard inhabited by expressive, independently behaving 3D characters. They can observe a character notice an event, walk naturally to a station, look at the relevant data, reach and manipulate a panel, communicate a finding, and return to another meaningful activity. The system remains stable when assets fail, data disconnects or multiple agents compete for attention. The characters are not responsible for executing trades. Visual quality, animation quality, security and performance are measured and iteratively improved rather than merely promised.
+
+## Local director and wardrobe
+
+Open Director on the dashboard. Select a camera preset or type a command such as
+`side profile`, `group orbit low` or `jacket off`. Commands use the followed
+operator or the first operator. Touching or dragging the canvas pauses tracking
+for nine seconds. Exit / Restore returns the camera immediately. Outfit changes
+wait for any active hand contact and model load. Less motion exits the director.
+
+Use Node 22+ from the repository root. Only model conversion needs npm packages.
+Keep source files outside Git, for example in `private-assets/source/`. Use
+extracted, compatible single-skin GLB or PSKX files with their diffuse textures
+and optional maps.json alongside them. Archives and game packages need separate
+extraction. Inspect the matches in private-catalog.json before building.
+
+```sh
+npm install --no-save --package-lock=false three@0.170.0 sharp@0.33.5 meshoptimizer@0.22
+node tools/ingest-collection.cjs private-assets/source private-catalog.json
+node tools/prepare-collection.cjs private-catalog.json private-assets/source
+node tools/serve-local.cjs 8080
+```
+
+Open http://127.0.0.1:8080/ and choose a look in Wardrobe. The local server
+loads the generated private-assets/desk-private.js when present. Append
+`--force` to the preparation command after replacing a file in place. Failed
+conversions are reported separately. Audio files are indexed without transcoding.
+Keep the entire private-assets directory and manifest out of deployments and Git.
