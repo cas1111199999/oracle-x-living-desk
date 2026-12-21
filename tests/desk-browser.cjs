@@ -138,9 +138,68 @@ async function run(browser,width,height) {
   await page.close();
 }
 
+// Exercise the extended control layout in public CI without a wardrobe file.
+function checkWristPivots() {
+  const {Vector3:V,Quaternion:Q,TransformNode}=BABYLON;
+  const {scene,solve}=probe.args;
+  const joint={};
+  function bone(name,parent,x=0,y=0,z=0) {
+    const node=joint[name]=new TransformNode(name,scene);
+    node.parent=parent;
+    node.position.set(x,y,z);
+    node.rotationQuaternion=Q.Identity();
+    return node;
+  }
+  const root=bone("TestRoot",null,2,0,-3);
+  root.rotationQuaternion=null;
+  root.rotation.y=1.7;
+  const spine=bone("Spine",root,0,1.322);
+  bone("Head",spine,0,.22);
+  bone("src_pelvis",root,0,1);
+  const sides=[["Right","l",1],["Left","r",-1]];
+  for(const [side,key,sign] of sides){
+    const arm=bone(side+"UpperArm",spine,.165*sign,.063,-.046);
+    const elbow=bone(side+"Forearm",arm,0,-.243);
+    const hand=bone(side+"Hand",elbow,0,-.328);
+    const wrist=bone("src_hand_"+key,hand,0,.065);
+    bone("src_middle_01_"+key,wrist,0,-.083);
+  }
+  const agent={root,id:"ruby",relay:{yawHead:0,pitch:0},strideSpeed:0,
+    forearmR:joint.RightForearm,hand:joint.RightHand};
+  const position=node=>{node.computeWorldMatrix(true);return node.getAbsolutePosition().clone();};
+  const equal=(a,b,label)=>{
+    if(!(V.Distance(a,b)<1e-5))throw Error(label);
+  };
+  try{
+    const rest=position(joint.src_middle_01_l);
+    const expression=DeskExpression.bind(agent,joint);
+    agent.operator={joint,expression};
+    equal(rest,position(joint.src_middle_01_l),"Bind pose changed");
+    if(!expression.measure)throw Error("Lost measured contact");
+    for(const [x,y,z] of [[.34,1.29,.43],[.19,1.32,.37],[.15,1.47,.43],
+                          [.17,1.43,.40],[.10,1.49,.36],[-.04,1.26,.36]]){
+      const goal=DeskPose.nearby(agent,x,y,z);
+      for(const weight of [.25,.5,1]){
+        const palm=DeskPose.perform(agent,goal,weight,goal,1/30,solve);
+        if(weight===1)equal(palm,goal,"Palm lost a reachable target");
+        joint.LeftHand.rotationQuaternion=Q.RotationYawPitchRoll(.3,.8*weight,-.5);
+        for(const [side,key] of sides){
+          const elbow=joint[side+"Forearm"];
+          const end=V.TransformCoordinates(new V(0,-.263,0),elbow.computeWorldMatrix(true));
+          equal(position(joint["src_hand_"+key]),end,"Wrist separated from forearm");
+        }
+      }
+    }
+    const contact=DeskPose.palm(agent);
+    joint.src_middle_01_l.position.x+=.1;
+    if(V.Distance(contact,DeskPose.palm(agent))<.07)throw Error("Knuckle motion ignored");
+  }finally{root.dispose();}
+}
+
 async function wardrobe(browser) {
   const page=await open(browser,390,844);
   await page.check("#reduce");
+  await page.evaluate(checkWristPivots);
   const checked=await page.evaluate(()=>{
     // Exercise Babylon's actual slerp implementation across the q/-q seam.
     const Q=BABYLON.Quaternion,rig={};
@@ -300,6 +359,17 @@ async function faults(browser) {
 
 async function interaction(browser) {
   const page=await open(browser,390,844);
+  // Another lane can finish its recovery after the requested late stop.
+  // Retain every receipt in this test only, including simultaneous writes.
+  await page.evaluate(()=>{
+    const metrics=probe.desk.metrics;
+    const receipts=probe.receipts=[];
+    let last=metrics.last;
+    Object.defineProperty(metrics,"last",{
+      get:()=>last,
+      set(value){last=value;receipts.push(value);}
+    });
+  });
   await page.click("#team");
   await page.waitForFunction(()=>[...probe.desk.active.values()].some(l=>
     l.job.id==="evt-1" && l.phase==="inspect" && l.core.snapshot().progress>.33));
@@ -316,12 +386,15 @@ async function interaction(browser) {
   await page.waitForFunction(()=>[...probe.desk.active.values()].some(l=>l.slot.pinned()),null,{timeout:1700});
   await page.waitForTimeout(1100);
   assert.ok(await page.evaluate(()=>[...probe.desk.active.values()].some(l=>l.phase==="inspect" && l.slot.pinned())));
-  await page.waitForFunction(()=>[...probe.desk.active.values()].some(l=>l.phase==="docked" && l.job.id==="evt-1"));
-  // A cancel after contact must stop at Market, with no next hop.
-  await page.evaluate(()=>document.getElementById("cancelRelay").click());
+  // Click on the observed dock frame, even on a slow software renderer.
+  await page.waitForFunction(()=>{
+    if(![...probe.desk.active.values()].some(l=>l.phase==="docked" && l.job.id==="evt-1"))return false;
+    document.getElementById("cancelRelay").click();
+    return true;
+  });
   await page.waitForFunction(()=>!probe.desk.busy);
-  assert.deepEqual(await page.evaluate(()=>probe.desk.metrics.last),
-    {id:"evt-1",status:"stopped-after-dock",station:"market",hops:1});
+  assert.deepEqual(await page.evaluate(()=>probe.receipts.filter(r=>r.id==="evt-1")),
+    [{id:"evt-1",status:"stopped-after-dock",station:"market",hops:1}]);
   await page.setViewportSize({width:844,height:390});
   await page.click("#overview");
   await page.waitForTimeout(200);

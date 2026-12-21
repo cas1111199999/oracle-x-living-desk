@@ -5,10 +5,22 @@
   // Palm center is distal to the bone pivot. The signal rests above its surface.
   const fallback=new V(-.096,-.032,-.004);
   const twist=Q.RotationYawPitchRoll(Math.PI/2,0,0);
+  // In extended.1 the control is at the palm, 65 mm past the weighted
+  // wrist. Move the pivot up the forearm without moving any weighted joint
+  // in the neutral pose. Never reinterpret an unknown hierarchy or profile.
+  function alignWrist(hand,wrist,forearm) {
+    if(!hand || !wrist || !forearm || wrist.parent!==hand || hand.parent!==forearm ||
+       hand.getChildren().length!==1 || !hand.scaling.equalsToFloats(1,1,1))return;
+    const pivot=wrist.position;
+    if(V.DistanceSquared(pivot,new V(0,.065,0))>1e-10 ||
+       V.DistanceSquared(hand.position,new V(0,-.328,0))>1e-10)return;
+    hand.position.addInPlace(pivot);
+    pivot.setAll(0);
+  }
   function bind(agent,j) {
     const native=!!j.src_pelvis;
     if(!native && (!j.RightCurl || !j.HairFall))return null;
-    // The control pivot on extended rigs is downstream of the weighted wrist.
+    // Calibrate in the original control frame before changing the pivot.
     // Solve against the same two source landmarks that we measure after IK.
     let socket=fallback,measure=null;
     const wrist=j.src_hand_l,knuckle=j.src_middle_01_l;
@@ -24,7 +36,13 @@
       };
       j.RightHand.computeWorldMatrix(true).invertToRef(inverse);
       const local=V.TransformCoordinates(sample(),inverse);
-      if(V.Distance(local,fallback)<.075){socket=local;measure=sample;}
+      if(V.Distance(local,fallback)<.075){
+        const original=j.RightHand.position.clone();
+        alignWrist(j.RightHand,wrist,j.RightForearm);
+        alignWrist(j.LeftHand,j.src_hand_r,j.LeftForearm);
+        socket=local.addInPlace(original.subtract(j.RightHand.position));
+        measure=sample;
+      }
     }
     const eyes=[], hands=[];
     const hair=Object.entries(j).filter(([name])=>/^src_(?:M_)?Hair_(?:Root_|Back_)/i.test(name))

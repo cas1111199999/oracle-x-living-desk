@@ -144,3 +144,13 @@ The gameplay mesh has 28 bilateral body correctives for shoulders, elbows, wrist
 * The optional per-material keepRatio trades geometry for detail. The private test uses 0.69 for Head and 0.27 for Hair_01, totaling 23,642 triangles on this look. Other profiles retain their previous defaults. Flyaway hair, highlights and eyelid closure still need per-costume review.
 
 The test suite checks gaze limits, blink suppression, reduced motion, restoration and the spring response at 20, 30, 60 and 120 Hz. The checks use synthetic input in CI. Never attach private comparison images or source materials to the public PR. To roll back this pass, revert the change on the integration branch and restore the previous private version with its matching look.
+
+## Wrist alignment on extended rigs
+
+The extended compiler puts each hand control 328 mm from its elbow. The weighted wrist sits 65 mm back toward that elbow. Rotating the control at the palm used to swing the wrist away from the end of the forearm even when a signal landed on target. This is separate from the twist distribution discussed in [Gemini's animation review](https://github.com/cas1111199999/oracle-x-living-desk/pull/11).
+
+At load time the expression adapter checks the source wrist and knuckle, then moves each matching hand pivot to the wrist. Opposite local offsets cancel at rest. The IK solver now uses a 263 mm lower arm on that layout and the socket is expressed relative to the new pivot. Legacy controls retain their existing dimensions. No asset re-export is required. The palm continues to use live landmarks and the same contact tolerances.
+
+Run `node tests/desk-browser.cjs` with the browser dependencies above. The synthetic test uses a rotated root, six targets and partial reaches. It checks both wrists, bind preservation, palm reach and a deliberately displaced knuckle. The late-cancel check tracks the requested event across concurrent settlements. The test records receipts in the browser probe only.
+
+In a private 365-joint test rig, the largest distance between the weighted wrist and the expected forearm endpoint was 44.2 mm before the change and below 0.01 mm afterward over 180 fixed samples. This measures joint alignment. It does not establish finger clearance, wrist angle comfort or real-time performance. The other looks still need visual checks. Revert the wrist alignment commit to restore the previous pivots.
