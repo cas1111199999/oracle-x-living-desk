@@ -26,8 +26,8 @@ function sequence(bytes,expected,label) {
   }
   return {bones,parents,frames,rate,offset:keys.offset};
 }
-function sampleSkeleton(bytes,{bones,parents,offset},frame){
-    const {Vector3:V,Quaternion:Q}=require("three");
+function sampleSkeleton(bytes,{bones,parents,offset},frame,math){
+    const {Vector3:V,Quaternion:Q}=math||require("three");
     const memo=[];
     function joint(i){
       if(i===undefined)throw Error("Missing joint");

@@ -1,7 +1,8 @@
 // Private offline conversion. The output contains motion data and must stay
 // with its authorized source. No character assets or clip samples ship in Git.
 const fs=require("node:fs");
-const {sequence,sampleSkeleton}=require("./prepare-idle.cjs");
+const {sequence,sampleSkeleton:sample}=require("./prepare-idle.cjs");
+const sampleSkeleton=(bytes,clip,i)=>sample(bytes,clip,i,require("./rig-math.cjs").load());
 
 const limits=[.075,.07,.44,.25,.46,.24,.85,.58,.85,.58,.36,.36,.25,.25];
 function resample(rows){
@@ -126,14 +127,23 @@ function landmarks(bytes,clip,oneShot=false){
   }
   return rows;
 }
-module.exports={compile,resample,transition,residual,clearances,envelope};
+function pack(walk,run,...clips){
+  if(!walk||!run||(clips.length!==0&&clips.length!==3))
+    throw Error("Expected walk run [stop left90 right90]");
+  const read=file=>{
+    if(fs.statSync(file).size>128*1024**2)throw Error("PSA exceeds size limit");
+    return fs.readFileSync(file);
+  };
+  const w=read(walk),r=read(run),data={walk:compile(w),run:compile(r,true)};
+  if(clips.length){
+    data.clearance={walk:clearances(w),run:clearances(r,true)};
+    data.transitions=Object.fromEntries(Object.keys(transitions).map((key,i)=>[key,transition(read(clips[i]),key)]));
+  }
+  return data;
+}
+module.exports={compile,resample,transition,residual,clearances,envelope,pack};
 if(require.main===module){
   const [walk,run,out,...clips]=process.argv.slice(2);
-  if(!out || (clips.length!==0&&clips.length!==3))
-    throw Error("Expected walk run output [stop left90 right90]");
-  const data={walk:compile(fs.readFileSync(walk)),run:compile(fs.readFileSync(run),true)};
-  if(clips.length)data.clearance={walk:clearances(fs.readFileSync(walk)),run:clearances(fs.readFileSync(run),true)};
-  if(clips.length)data.transitions=Object.fromEntries(Object.keys(transitions).map((key,i)=>
-    [key,transition(fs.readFileSync(clips[i]),key)]));
-  fs.writeFileSync(out,JSON.stringify(data),{flag:"wx"});
+  if(!out)throw Error("Expected walk run output [stop left90 right90]");
+  fs.writeFileSync(out,JSON.stringify(pack(walk,run,...clips)),{flag:"wx"});
 }

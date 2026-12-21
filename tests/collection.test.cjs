@@ -38,3 +38,12 @@ test("phone manifest confines voice and rig URLs to its own origin",async t=>{
   assert.equal(env.deskLooks.length,1);
   assert.equal(env.deskVoices.test.length,1);
 });
+test("motion discovery never combines partial, duplicate or cross-character takes",()=>{
+  const {findClips}=require("../tools/prepare-collection.cjs");
+  const names=["Walk_Fwd_C","Run_Fwd_C","Stop_Fwd_C","Turn_L90_C","Turn_R90_C"].map(n=>n+".psa");
+  assert.deepEqual(findClips(names),names);
+  assert.deepEqual(findClips(names.slice(0,4)),names.slice(0,2));
+  assert.deepEqual(findClips([names[0],"other/"+names[1]]),[]);
+  assert.throws(()=>findClips([...names,...names.map(n=>"other/"+n)]),/Multiple/);
+  assert.throws(()=>require("../tools/rig-math.cjs").babylonMath({Engine:{Version:"unknown"}}),/9.40/);
+});

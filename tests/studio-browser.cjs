@@ -22,12 +22,15 @@ const listen=(s,p)=>new Promise((ok,fail)=>s.once("error",fail).listen(p,"127.0.
       "-i","sine=frequency=650:duration=5","-f","wav","pipe:1"]);
     await page.route("**/fixture.wav",r=>r.fulfill({body:wav,contentType:"audio/wav"}));
     if(process.env.RIG_FILE)await page.route("**/fixture.glb",r=>r.fulfill({path:process.env.RIG_FILE}));
-    await page.addInitScript(local=>{
+    if(process.env.RIG_FILE)await page.route("**/replacement.glb",r=>r.fulfill({path:process.env.SWAP_FILE||process.env.RIG_FILE}));
+    await page.addInitScript(({local,motion})=>{
       if(local){
-        window.deskLooks=[["fixture","Local","Test","/fixture.glb"]];
+        window.deskLooks=[["fixture","Local","Test","/fixture.glb"],
+          ["replacement","Local","Replacement","/replacement.glb",null,{hero:"psylocke",stage:"skimpy"}]];
         window.deskDefaults={ruby:"fixture"};
       }
-      window.deskVoices={psylocke:[{url:"/fixture.wav"}]};
+      window.deskPrivate={version:1,motion,assets:[{key:"mod-voice",hero:"psylocke",
+        type:"voice",title:"Synthetic",url:"/fixture.wav"}]};
       // Synthetic Web Audio track. No permission request or physical microphone.
       navigator.mediaDevices.getUserMedia=async()=>{
         const c=new AudioContext(),osc=c.createOscillator(),out=c.createMediaStreamDestination();
@@ -55,7 +58,8 @@ const listen=(s,p)=>new Promise((ok,fail)=>s.once("error",fail).listen(p,"127.0.
         };
         studio=v;
       }});
-    },!!process.env.RIG_FILE);
+    },{local:!!process.env.RIG_FILE,motion:process.env.MOTION_FILE?
+      JSON.parse(fs.readFileSync(process.env.MOTION_FILE,"utf8")):null});
     await page.goto("http://127.0.0.1:8080/");
     await page.waitForFunction(()=>window.probe&&probe.agents.every(a=>a.operator&&!a.loading));
     const stats=()=>page.evaluate(()=>{
@@ -63,6 +67,7 @@ const listen=(s,p)=>new Promise((ok,fail)=>s.once("error",fail).listen(p,"127.0.
       return [s.skeletons,s.meshes,s.materials,s.textures,s.transformNodes,s.animationGroups].map(v=>v.length);
     });
     const base=await stats();
+    if(process.env.MOTION_FILE)assert.ok(await page.evaluate(()=>probe.agents.every(a=>a.walkStyle==="game")));
     const audit=await page.evaluate(()=>{
       const s=probe.scene,agent=probe.agents.find(a=>a.id==="ruby"),op=agent.operator;
       const mesh=op.asset.meshes.find(m=>m.skeleton),sk=mesh.skeleton;
@@ -118,6 +123,17 @@ const listen=(s,p)=>new Promise((ok,fail)=>s.once("error",fail).listen(p,"127.0.
       await page.waitForFunction(()=>probe.agents.every(a=>!a.stageContact&&!a.stageCue&&!a.stagePAD)&&!DeskVoice.active);
       assert.deepEqual(await stats(),base);assert.deepEqual(errors,[]);
       console.log("Restored",base);
+      if(process.env.RIG_FILE){
+        await page.click("#stageOpen");
+        await page.selectOption("#performer","ruby");
+        await page.selectOption("#outfit","skimpy");
+        await page.waitForFunction(()=>probe.agents.some(a=>a.id==="ruby"&&a.look==="replacement"&&!a.loading));
+        assert.equal((await stats())[0],base[0]);
+        await page.click("#stageExit");
+        assert.ok(await page.evaluate(()=>probe.agents.some(a=>a.id==="ruby"&&a.look==="fixture"&&!a.savedLook)));
+        assert.deepEqual(await stats(),base);assert.deepEqual(errors,[]);
+        console.log("Private wardrobe restored",base);
+      }
     }catch(e){
       console.dir(await page.evaluate(()=>[document.getElementById("feedback").textContent,minGap,lags,
         probe.agents.map(a=>[a.id,a.state,a.stageCue,a.root.position.asArray(),a.root.rotation.y])]),{depth:5});

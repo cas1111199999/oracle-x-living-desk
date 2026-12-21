@@ -1,8 +1,9 @@
 // Offline build step. Requires Node 22+, three, sharp, meshoptimizer. No downloads.
 // Usage: node prepare-rig.cjs model.glb|model.pskx diffuse-directory output.glb
 const fs=require('node:fs'),path=require('node:path');
-const {Vector3:V,Matrix4:M,Quaternion:Q}=require('three');
-const sharp=require('sharp'),{MeshoptSimplifier}=require('meshoptimizer');
+const {Vector3:V,Matrix4:M,Quaternion:Q}=require('./rig-math.cjs').load();
+const sharp=require('sharp');
+const MeshoptSimplifier=process.env.DESK_FULL_GEOMETRY==='1'?null:require('meshoptimizer').MeshoptSimplifier;
 const core=require('../rig-lab/rig-lab-core.js');
 function decode(file) {
   const b=fs.readFileSync(file);
@@ -94,7 +95,7 @@ function normalize(g) {
   return {nodes,joints,world,tr,source:p};
 }
 async function convert(input,dir,output) {
-  await MeshoptSimplifier.ready;
+  if(MeshoptSimplifier)await MeshoptSimplifier.ready;
   const {g,read}=decode(input),{nodes,joints,world,tr,source}=normalize(g);
   const pieces=[],views=[],acc=[],images=[],textures=[],materials=[],primitives=[];
   let length=0;
@@ -225,7 +226,7 @@ async function convert(input,dir,output) {
       for(let k=4*i;k<4*i+4;k++)ws[k]/=sum;
     }
     let ix=Uint32Array.from(read(pr.indices,1));
-    if(ix.length>1350){
+    if(MeshoptSimplifier&&ix.length>1350){
       const ratio=mat.keepRatio??(/Head|Eyes/.test(name)?.39:.15);
       if(!Number.isFinite(ratio)||ratio<.05||ratio>1)throw Error('Invalid mesh ratio');
       [ix]=MeshoptSimplifier.simplifyWithAttributes(ix,ps,3,uv,2,[.2,.2],null,Math.floor(ix.length*ratio/3)*3,.018,['Permissive','Prune']);

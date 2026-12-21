@@ -27,13 +27,13 @@ Existing two-bone IK, planted feet and procedural acceleration drive the scene. 
 
 The public checkout needs no character download. An access-controlled host can set `window.deskLooks` to an array of `[key, character, costume, sameOriginGlbPath, optionalPortraitPath]` and `window.deskDefaults` to a map of operator IDs to keys before the main scene script. Restrict the whole origin including static files and portraits. Keep the manifest, binaries, private URLs, footage and derived maps outside this repository and public test artifacts. Remove these globals to restore the original operators.
 
-The dashboard recognizes the built-in profile and two extended profiles that share its 15 control joints. The optional `window.DeskMaterials.apply({scene,asset,operator})` hook runs before activating a local asset. It must finish before the previous model is disposed. The material reconstruction module is still outstanding. An incompatible GLB stays in preview. The separate importer from `cc0677b` previews local GLB or FBX and exports GLB. Conversion alone does not confer compatibility.
+The dashboard recognizes the built-in profile and two extended profiles that share its 15 control joints. The optional `window.DeskMaterials.apply({scene,asset,operator})` hook runs before activating a local asset. It must finish before the previous model is disposed. The built-in adapter handles explicit material maps and an optional host hook. An incompatible GLB stays in preview. The separate importer from `cc0677b` previews local GLB or FBX and exports GLB. Conversion alone does not confer compatibility.
 
 ### Offline preparation for developers
 
 Use Node 22+, Three 0.170.0, meshoptimizer 1.3.0 and sharp 0.35.6 in a private build directory. The adapter accepts static, single-skin exports with one mesh, indexed triangles, four weights per vertex and the expected pelvis, head, arm, finger and leg names. Run `node tools/prepare-rig.cjs source.glb diffuse-directory destination.glb`. Optional `maps.json` entries in the diffuse directory map a material name to a local `file` and RGB `tint`. Existing output files are protected.
 
-The adapter checks the upright bind pose and tries conjugated rotations for reversed exports. It normalizes scale and limb directions, rebases skin weights onto the source joints under the desk control chain and reduces geometry and diffuse maps. It preserves source positions through simplification and places the rest corrections in the inverse bind matrices. Source clips, morph targets, complex shaders and equipment dynamics still need separate handling. Alpha masks are opt-in. Detailed profiles use joint-driven finger curl, gaze and blinks where supported. The prior lightweight profiles have grouped finger motion. Task motion is procedural with quaternion blending. The offline PSKX route below shares this compiler. Browser import remains GLB and FBX.
+The adapter checks the upright bind pose and tries conjugated rotations for reversed exports. It normalizes scale and limb directions, rebases skin weights onto the source joints under the desk control chain and reduces geometry and diffuse maps. It preserves source positions through simplification and places the rest corrections in the inverse bind matrices. The compiler preserves dense morph deltas. Source clips, complex shaders and equipment dynamics need separate handling. Alpha masks are opt-in. Detailed profiles use joint-driven finger curl, gaze and blinks where supported. The prior lightweight profiles have grouped finger motion. Task motion is procedural with quaternion blending. The offline PSKX route below shares this compiler. Browser import remains GLB and FBX.
 
 The dashboard substeps pose updates at up to 50 ms per step, renders once per frame and polls queued work every 180 ms. Each lane reuses a nine-point trail, two plot textures and one signal. Quality steps down when the recent p95 exceeds 43 ms. Manual quality selection disables adaptation for the session.
 
@@ -161,16 +161,8 @@ Run **Team relay**, wait for a dock and open **Briefing** next to Wardrobe. **Re
 
 This implementation builds on PR #11 without merging its branch. Sources pinned for review are the [staging guide](https://github.com/cas1111199999/oracle-x-living-desk/blob/badc4cf/docs/ANIMATION-FIDELITY-AND-STAGING-GUIDE.md), [group and companion spec](https://github.com/cas1111199999/oracle-x-living-desk/blob/2318921/docs/ASTRA-LIVING-COMPANION-AND-GROUP-SPEC.md) and [deep research](https://github.com/cas1111199999/oracle-x-living-desk/blob/603f3d31f560b6710b4937d0a9315702796de7f1/docs/LIVING-3D-CHARACTER-DEEP-RESEARCH.md).
 
-| Research area | Dashboard implementation | Remaining work |
-| --- | --- | --- |
-| Facial physiology | Existing linked eye, blink, neck and gaze controls plus two Gaussian radial basis functions in affect space for brow height and lower lids. Coefficients are hand tuned in meters. | Validate per-costume skin weights, wrinkle maps, corneal contact and perfusion with Gemini. |
-| Movement and choreography | Existing stride, twist, wrist calibration, springs and recovery. All four response slots sample one fractional 60 Hz clock. Speakers lead, senders acknowledge 12 frames later and peers stagger by slot. Contact tasks suppress gesture overrides. | Authored synchronized clips, paired body contacts, DQS and trained corrective shapes need separate rig validation. |
-| Intent and generation | Existing simulation routes select tasks locally. A review selects an existing causal path by ID. | Motion generators, video pose inference and sandboxed Blender execution have no runtime backend here. No latency claim. |
-| Speech | An explicit tap selects a localService voice. Start and boundary events gate a procedural jaw envelope on supported extended rigs. A ten-second simulation watchdog, hiding the page, reduced motion and exit cancel it. | No phoneme alignment, microphone, cloned voice, remote service or audio quality guarantee. |
-| Memory and affect | At most 32 frozen finding records live in memory. Up to four live cues wait behind the speaker. Pleasure, arousal and dominance ease toward role and alert targets with 220 ms half-life and release over 1.1 s half-life. These are animation parameters. | No user profiling, durable memory or vector store. |
-| Props and state verification | Only coordinator-confirmed station arrivals generate records. Recovered tiles produce none. Review never emits an event, acquires a lease or duplicates a tile. | Generated PBR objects and general affordance inference remain research. Noel can extend contact tests to new object shapes. |
+The [local runtime guide](../docs/director-runtime.md) describes the phase-two implementation, wire protocol, measurements and limits. It covers dead blending, corrective shapes, face controls, material maps, live audio, stage contacts and durable director settings. The loopback speech path uses a worklet. A static preview can fall back to local system speech and approximate timing.
 
-The dashboard tests exercise both viewport sizes and camera review. Private runs also drive linked jaw nodes using mock browser speech callbacks. Device speech synthesis and real iPhone timing need device verification. To roll back the briefing layer, revert its single integration commit or restore private version 4. Version 4 predates the wrist fix from PR #12.
 ## Foot contact and side view
 
 This pass adapts the push-off, swing, heel landing and camera ideas in [Gemini's staging guide](https://github.com/cas1111199999/oracle-x-living-desk/blob/603f3d31f560b6710b4937d0a9315702796de7f1/docs/ANIMATION-FIDELITY-AND-STAGING-GUIDE.md). It uses the existing stride curves. No new animation clip is required.
@@ -187,7 +179,7 @@ A separate private comparison sampled one extended rig at 30 Hz for six seconds.
 Use Node 22 or newer. Install the pinned renderer, offline conversion dependencies and optional WebSocket transport in the repository.
 
 ```sh
-npm install --no-save --ignore-scripts babylonjs@9.40.0 babylonjs-loaders@9.40.0 three@0.170.0 sharp meshoptimizer ws@8
+npm install --no-save --ignore-scripts babylonjs@9.40.0 babylonjs-loaders@9.40.0 three@0.170.0 sharp@0.35.6 meshoptimizer@1.3.0 ws@8 playwright@1.56.1
 mkdir -p .runtime
 cp node_modules/babylonjs/babylon.js node_modules/babylonjs-loaders/babylonjs.loaders.min.js .runtime/
 node tools/prepare-collection.cjs /path/to/extracted-collection
@@ -200,7 +192,7 @@ The loopback server loads desk-private.js when present. Optionally set window.de
 
 Goon Mode uses the selected operator and supports all nine presets. Try “group orbit for 8 seconds”. Local speech recognition requires an installed language pack and browser support. Exit / Restore, Escape and hiding the tab clear temporary layers. A stage requires a matching local outfit or separate clothing meshes. Camera movement yields for nine seconds on manual input. No control sends orders or changes simulation custody.
 
-To include the optional transitions use the following offline command and choose Load motion in Wardrobe. The first two files provide the synchronized torso and arm tracks plus a measured ankle excursion for each side. The last three add bounded pose changes after subtracting initial and final positions, so navigation retains the actual heading. The two-input format remains supported.
+A unique walk and run PSA pair in one source folder is compiled into the private catalog automatically, including stop and both turns when present. Set DESK_FULL_GEOMETRY=1 to build with the pinned Babylon math adapter and no simplification. To compile a separate pack use the following offline command and choose Load motion in Wardrobe. The first two files provide the synchronized torso and arm tracks plus a measured ankle excursion for each side. The last three add bounded pose changes after subtracting initial and final positions, so navigation retains the actual heading. The two-input format remains supported.
 
 ```sh
 node tools/prepare-locomotion.cjs Walk_Fwd_C.psa Run_Fwd_C.psa private-assets/cycles.json Stop_Fwd_C.psa Turn_L90_C.psa Turn_R90_C.psa

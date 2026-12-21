@@ -24,6 +24,7 @@
         if(item.type==="voice"&&/\.(wav|ogg|mp3)$/i.test(u.pathname))
           (voices[item.hero] ||= []).push({title:item.title,url:u.href});
       }
+      if(data.motion&&!env.deskLocomotion)env.deskLocomotion=data.motion;
       env.deskAssetOrigin=url.origin;
       env.deskLooks=[...(env.deskLooks||[]),...entries];
       env.deskVoices=voices;
