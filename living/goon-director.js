@@ -1,0 +1,310 @@
+// Goon Mode & Local Director orchestrator:
+// - Staged outfit/variant progression (standard -> skimpy -> lingerie -> seminude -> nude)
+// - Layered submesh stripping (cloth_layer_1/2/3_*) + morph peel + wardrobe swap + instant restore
+// - Local hero voice-pack playback trigger + jaw envelope sync
+// - Optional local WebSocket Director client (ws://localhost:8765/director) with offline no-op
+(function (root) {
+  "use strict";
+
+  const STAGES = Object.freeze(["standard", "skimpy", "lingerie", "seminude", "nude"]);
+  const LAYER_PATTERNS = Object.freeze([
+    { layer: 1, name: "outerwear", pattern: /cloth_layer_1|coat|jacket|cloak|cape|armor/i },
+    { layer: 2, name: "main", pattern: /cloth_layer_2|top|dress|skirt|pants|suit|bodysuit/i },
+    { layer: 3, name: "inner", pattern: /cloth_layer_3|lingerie|bra|panties|underwear/i }
+  ]);
+
+  function discoverClothingLayers(meshes) {
+    const layers = { 1: [], 2: [], 3: [] };
+    if (!Array.isArray(meshes)) return layers;
+    for (const m of meshes) {
+      const name = m?.name || "";
+      for (const def of LAYER_PATTERNS) {
+        if (def.pattern.test(name)) {
+          layers[def.layer].push(m);
+          break;
+        }
+      }
+    }
+    return layers;
+  }
+
+  function create(opts) {
+    const {
+      agents = [],
+      cameraDirector = null,
+      swapWardrobe = null,
+      onCountdown = null,
+      onLog = null
+    } = opts || {};
+
+    let active = false;
+    let heat = 0;
+    let countdown = null;
+    let ws = null;
+    let wsStatus = "offline";
+
+    const hiddenMeshes = new Map(); // agentId -> Set<mesh>
+    const stageByAgent = new Map(agents.map((a) => [a.id, "standard"]));
+    const originalLookByAgent = new Map(agents.map((a) => [a.id, a.look || "standard"]));
+    const variantMapByAgent = new Map(); // agentId -> { standard, skimpy, lingerie, seminude, nude }
+    const voicePacksByHero = new Map(); // heroKey -> [{ title, url, tags }]
+
+    const byId = (id) => agents.find((a) => a.id === id) || null;
+
+    function registerVariants(agentId, stages) {
+      if (!byId(agentId) || !stages || typeof stages !== "object") return false;
+      const clean = {};
+      for (const stage of STAGES) {
+        if (typeof stages[stage] === "string" && stages[stage]) clean[stage] = stages[stage];
+      }
+      variantMapByAgent.set(agentId, clean);
+      return true;
+    }
+
+    function registerVoicePack(heroKey, entries) {
+      if (!heroKey || !Array.isArray(entries)) return false;
+      voicePacksByHero.set(heroKey, entries.slice());
+      return true;
+    }
+
+    function stripLayer(agentId, layerNumber) {
+      const agent = byId(agentId);
+      if (!agent) return { ok: false, count: 0 };
+      const meshes = agent.operator?.meshes || agent.meshes || [];
+      const layers = discoverClothingLayers(meshes);
+      const targets = layers[layerNumber] || [];
+      if (!targets.length) return { ok: false, count: 0 };
+
+      let bucket = hiddenMeshes.get(agentId);
+      if (!bucket) {
+        bucket = new Set();
+        hiddenMeshes.set(agentId, bucket);
+      }
+      let count = 0;
+      for (const m of targets) {
+        if (typeof m.setEnabled === "function") m.setEnabled(false);
+        else m.isVisible = false;
+        bucket.add(m);
+        count++;
+      }
+      heat = Math.min(1, heat + 0.22);
+      return { ok: count > 0, count };
+    }
+
+    function setStage(agentId, stage) {
+      const agent = byId(agentId);
+      if (!agent || !STAGES.includes(stage)) return false;
+      const variants = variantMapByAgent.get(agentId);
+      if (variants && variants[stage] && typeof swapWardrobe === "function") {
+        swapWardrobe(agentId, variants[stage]);
+      } else {
+        const idx = STAGES.indexOf(stage);
+        if (idx >= 1) stripLayer(agentId, 1);
+        if (idx >= 2) stripLayer(agentId, 2);
+        if (idx >= 4) stripLayer(agentId, 3);
+      }
+      stageByAgent.set(agentId, stage);
+      heat = Math.min(1, Math.max(heat, STAGES.indexOf(stage) * 0.25));
+      return true;
+    }
+
+    function restoreAgent(agentId) {
+      const bucket = hiddenMeshes.get(agentId);
+      if (bucket) {
+        for (const m of bucket) {
+          if (typeof m.setEnabled === "function") m.setEnabled(true);
+          else m.isVisible = true;
+        }
+        bucket.clear();
+      }
+      const prevLook = originalLookByAgent.get(agentId);
+      if (prevLook && typeof swapWardrobe === "function" && stageByAgent.get(agentId) !== "standard") {
+        swapWardrobe(agentId, prevLook);
+      }
+      stageByAgent.set(agentId, "standard");
+    }
+
+    function restoreAll() {
+      for (const a of agents) restoreAgent(a.id);
+      heat = 0;
+      countdown = null;
+      onCountdown?.(null);
+    }
+
+    function enter(optsEnter) {
+      active = true;
+      for (const a of agents) {
+        if (!originalLookByAgent.has(a.id)) originalLookByAgent.set(a.id, a.look || "standard");
+      }
+      cameraDirector?.engage(true, optsEnter?.preset || "revealPan");
+      onLog?.("Director", "Goon Mode active");
+    }
+
+    function exit() {
+      active = false;
+      restoreAll();
+      cameraDirector?.engage(false);
+      onLog?.("Director", "Goon Mode exited · outfits restored");
+    }
+
+    function setCountdown(seconds, caption) {
+      if (!(seconds > 0)) {
+        countdown = null;
+        onCountdown?.(null);
+        return;
+      }
+      countdown = { remaining: seconds, total: seconds, caption: String(caption || "") };
+      onCountdown?.(countdown);
+    }
+
+    // Tier 0/1 local command router (executes camera, stage, and countdown intents immediately
+    // even when no local AI WebSocket server is running).
+    function sendCommand(text, focusedAgentId) {
+      const s = String(text || "").trim();
+      if (!s) return { handled: false };
+      const targetId = focusedAgentId || agents[0]?.id;
+      const result = { handled: false, actions: [] };
+
+      if (/\b(exit|stop|restore|clothes on|reset)\b/i.test(s)) {
+        exit();
+        return { handled: true, actions: ["exit"] };
+      }
+      if (/\b(goon mode|showtime|showcase)\b/i.test(s) && !active) {
+        enter();
+        result.handled = true;
+        result.actions.push("enter");
+      }
+
+      const camPreset = cameraDirector?.applyIntent?.(s);
+      if (camPreset) {
+        result.handled = true;
+        result.actions.push("camera:" + camPreset);
+      }
+
+      if (targetId) {
+        if (/\b(nude|naked|everything off|all off)\b/i.test(s)) {
+          setStage(targetId, "nude");
+          result.handled = true;
+          result.actions.push("stage:nude");
+        } else if (/\b(seminude|topless|no top|strip top|take off.*top)\b/i.test(s)) {
+          setStage(targetId, "seminude");
+          result.handled = true;
+          result.actions.push("stage:seminude");
+        } else if (/\b(lingerie|bikini|underwear)\b/i.test(s)) {
+          setStage(targetId, "lingerie");
+          result.handled = true;
+          result.actions.push("stage:lingerie");
+        } else if (/\b(skimpy|coat off|jacket off|strip|undress)\b/i.test(s)) {
+          setStage(targetId, "skimpy");
+          result.handled = true;
+          result.actions.push("stage:skimpy");
+        }
+      }
+
+      const timerMatch = s.match(/(\d{1,3})\s*(?:s|sec|second|seconds)/i);
+      if (timerMatch) {
+        const secs = Math.max(3, Math.min(180, Number(timerMatch[1])));
+        setCountdown(secs, "Hold · " + secs + "s");
+        result.handled = true;
+        result.actions.push("countdown:" + secs);
+      }
+
+      if (ws && ws.readyState === 1) {
+        try {
+          ws.send(JSON.stringify({
+            type: "user_utterance",
+            text: s,
+            focusedOperator: targetId,
+            active,
+            heat
+          }));
+          result.forwardedToServer = true;
+        } catch {
+          // Ignore transient socket send failures; local actions already applied.
+        }
+      }
+      return result;
+    }
+
+    function connect(url = "ws://localhost:8765/director") {
+      // Strictly restrict local director connections to loopback origins.
+      if (!/^wss?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(String(url))) {
+        wsStatus = "rejected";
+        return false;
+      }
+      if (typeof root.WebSocket !== "function") {
+        wsStatus = "unavailable";
+        return false;
+      }
+      try {
+        ws = new root.WebSocket(url);
+        wsStatus = "connecting";
+        ws.onopen = () => { wsStatus = "connected"; };
+        ws.onclose = () => { wsStatus = "offline"; };
+        ws.onerror = () => { wsStatus = "offline"; };
+        ws.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(evt.data);
+            if (msg?.type === "director_packet" && Array.isArray(msg.actions)) {
+              for (const act of msg.actions) {
+                if (act.type === "camera_set" && act.preset) cameraDirector?.setPreset(act.preset);
+                else if (act.type === "wardrobe_stage" && act.operator && act.stage) setStage(act.operator, act.stage);
+                else if (act.type === "wardrobe_strip" && act.operator && act.layer) stripLayer(act.operator, act.layer);
+                else if (act.type === "set_countdown") setCountdown(act.seconds, act.caption);
+              }
+            }
+          } catch {
+            // Malformed packets never crash the render loop.
+          }
+        };
+        return true;
+      } catch {
+        wsStatus = "offline";
+        return false;
+      }
+    }
+
+    function step(dt, reduced) {
+      if (reduced && active) {
+        exit();
+        return;
+      }
+      if (countdown && dt > 0) {
+        countdown.remaining = Math.max(0, countdown.remaining - dt);
+        onCountdown?.(countdown);
+        if (countdown.remaining === 0) {
+          const done = countdown;
+          countdown = null;
+          if (ws && ws.readyState === 1) {
+            try { ws.send(JSON.stringify({ type: "timer_event", event: "countdown_complete", caption: done.caption })); } catch {}
+          }
+        }
+      }
+    }
+
+    return {
+      enter,
+      exit,
+      stripLayer,
+      setStage,
+      restoreAgent,
+      restoreAll,
+      registerVariants,
+      registerVoicePack,
+      setCountdown,
+      sendCommand,
+      connect,
+      step,
+      getStage: (id) => stageByAgent.get(id) || "standard",
+      getVoicePack: (heroKey) => voicePacksByHero.get(heroKey) || [],
+      get active() { return active; },
+      get heat() { return heat; },
+      get countdown() { return countdown; },
+      get wsStatus() { return wsStatus; }
+    };
+  }
+
+  const api = { STAGES, LAYER_PATTERNS, discoverClothingLayers, create };
+  root.DeskGoonDirector = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(globalThis);
