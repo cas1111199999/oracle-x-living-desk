@@ -133,6 +133,15 @@
     </div>
   </div>
 
+  <aside id="director">
+    <button id="direct" class="btn" aria-expanded="false" aria-controls="shots">Director · Goon Mode</button>
+    <form id="shots" hidden>
+      <select class="btn" id="preset" aria-label="Camera preset"></select>
+      <button class="btn team" type="button" id="restore">Exit / Restore</button>
+      <input class="btn" id="command" aria-label="Director command" placeholder="Try “side profile”" maxlength="160">
+      <button class="btn">Send</button>
+    </form>
+  </aside>
   <div class="stream">
     <div class="stream-head">
       <button class="btn" id="watch">Track relay</button>
@@ -168,6 +177,10 @@
 <script src="./handoffs/handoff-core.js"></script>
 <script src="./coordination/relay-coordinator.js"></script>
 <script src="./character-handoff.js"></script>
+<script src="./living/natural-gait.js"></script>
+<script src="./living/variant-catalog.js"></script>
+<script src="./living/camera-director.js"></script>
+<script src="./living/goon-director.js"></script>
 <script src="./living/strides.js"></script>
 <script src="./living/stride.js"></script>
 <script src="./living/idle.js"></script>
@@ -496,7 +509,7 @@
         this.next = 0;
       }
 
-      update(dt, root, yaw, vx, vz, remaining, narrow=0) {
+      update(dt, root, yaw, vx, vz, remaining, narrow=0, reduced=false) {
         const speed = Math.hypot(vx, vz);
         const cos = Math.cos(yaw), sin = Math.sin(yaw);
         for (const foot of this.feet) {
@@ -532,11 +545,15 @@
           foot.z = step.z + (tz - step.z) * weight;
           foot.yaw = lerpAngle(step.yaw, yaw, weight);
           const lift = Math.min(0.105, 0.038 + Math.hypot(tx - step.x, tz - step.z) * 0.09);
-          foot.y = ANKLE + lift * 16 * t * t * (1-t) * (1-t);
-          // Toe trails on lift, heel leads on descent. Fade at both
-          // contacts and bound pitch by the actual swing clearance.
-          foot.pitch = (foot.y-ANKLE)*3.6*Math.cos(Math.PI*t);
+          for(const f of this.feet){
+            const roll=DeskNaturalGait.footRoll({isSwinging:f===foot,progress:t,speed,reduced});
+            f.y=ANKLE+lift*roll.liftNorm;
+            f.pitch=roll.anklePitch;
+            f.ball=roll.ballPitch;
+          }
           if (t === 1) this.swing = null;
+        } else {
+          for(const f of this.feet) f.pitch=f.ball=0;
         }
         // Lower the hips when a planted leg is near extension.
         let ceiling = Infinity;
@@ -857,7 +874,7 @@
         if (!remaining) this.strideSpeed = 0;
         const yaw = this.root.rotation.y;
         const narrow=this.operator?.local && !relays.reduced ? .03+.034*this.motion.style : 0;
-        let ceiling = this.gait.update(dt, this.root.position, yaw, vx, vz, remaining,narrow);
+        let ceiling = this.gait.update(dt, this.root.position, yaw, vx, vz, remaining,narrow,relays.reduced);
         const m=this.motion.step(dt,this,relays.reduced);
         const pos=this.root.position;
         // Derive both hip sockets from the same pelvis rotation used by the skin.
@@ -1009,10 +1026,11 @@
             const prefix = i ? "Right" : "Left";
             const thigh = leg.thigh.rotationQuaternion.multiply(facing);
             const shin = leg.shin.rotationQuaternion.multiply(facing);
-            const pitch=localFile&&!relays.reduced ? agent.gait.feet[i].pitch||0 : 0;
+            const foot=agent.gait.feet[i];
+            const pitch=relays.reduced?0:foot.pitch||0;
             const boot = Q.RotationYawPitchRoll(leg.boot.rotation.y,pitch,0);
             const toe=i?"src_ball_l":"src_ball_r";
-            if(joint[toe])rotate(toe,0,-.55*Math.max(0,pitch));
+            if(joint[toe])rotate(toe,0,relays.reduced?0:foot.ball||0);
             joint[prefix+"Thigh"].rotationQuaternion = Q.Inverse(pelvis).multiply(thigh);
             joint[prefix+"Shin"].rotationQuaternion = Q.Inverse(thigh).multiply(shin);
             joint[prefix+"Foot"].rotationQuaternion = Q.Inverse(shin).multiply(boot);
@@ -1028,7 +1046,7 @@
         agent.shoulderR.position.y += lift;
         agent.forearmR.position.copyFrom(joint.RightForearm.position);
         agent.hand.position.copyFrom(joint.RightHand.position);
-        agent.operator = { joint, sync, asset, local: !!localFile, expression };
+        agent.operator = { joint, sync, asset, meshes:asset.meshes, local: !!localFile, expression };
         previous?.asset.dispose();
         return true;
       } catch (error) {
@@ -1118,6 +1136,63 @@
       eventBus.emit({ version: 1, id: `evt-${evtCounter++}`, type: "risk.alert", mode: "simulation", payload: { reason: "Simulated volatility spike", riskLevel: 0.75 + Math.random() * 0.2 } });
     };
     const ui = id=>document.getElementById(id);
+    const cameraDirector=DeskCameraDirector.create({camera,canvas});
+    const goonDirector=DeskGoonDirector.create({agents,cameraDirector,swapWardrobe:swap,onLog:logMsg});
+    for(const agent of agents){
+      const hero=DeskVariantCatalog.DEFAULT_OPERATOR_HEROES[agent.id];
+      const manifest=window.deskCollectionManifest;
+      const files=manifest?.byHero?.[hero] || manifest?.matched?.filter(f=>f.hero===hero) || [];
+      const stages={}, voices=[];
+      for(const f of files){
+        if(f.kind==="character"){
+          const key=String(f.key||f.id);
+          if(catalog.some(row=>row[0]===key))stages[f.stage] ||= key;
+        }
+        if(f.kind==="audio") voices.push({title:f.title,url:f.url||f.file,tags:f.tags||[]});
+      }
+      goonDirector.registerVariants(agent.id,stages);
+      goonDirector.registerVoicePack(hero,voices);
+    }
+    for(const key of Object.keys(DeskCameraDirector.PRESETS))
+      ui("preset").add(new Option(key.replace(/[A-Z]/g,c=>" "+c.toLowerCase()),key));
+    let savedView=null;
+    function syncDirector(){
+      const active=goonDirector.active;
+      ui("direct").hidden=active;
+      ui("direct").setAttribute("aria-expanded",String(active));
+      ui("shots").hidden=!active;
+      ui("preset").value=cameraDirector.preset;
+      if(!active && savedView){
+        const {target,...props}=savedView;
+        Object.assign(camera,props);
+        camera.target.copyFrom(target);
+        camera.inertialAlphaOffset=camera.inertialBetaOffset=camera.inertialRadiusOffset=0;
+        savedView=null;
+        ui("direct").focus();
+      }
+    }
+    ui("direct").onclick=()=>{
+      if(relays.reduced)return logMsg("Director","Turn off Less motion to use camera presets.");
+      const {alpha,beta,radius,fov,upperBetaLimit,lowerRadiusLimit,minZ,target}=camera;
+      savedView={alpha,beta,radius,fov,upperBetaLimit,lowerRadiusLimit,minZ,target:target.clone()};
+      camera.lowerRadiusLimit=.45;
+      camera.minZ=.035;
+      goonDirector.enter({preset:ui("preset").value});
+      syncDirector();
+      ui("preset").focus();
+    };
+    ui("restore").onclick=()=>{goonDirector.exit();syncDirector();};
+    ui("preset").onchange=e=>cameraDirector.setPreset(e.target.value);
+    ui("shots").onsubmit=e=>{
+      e.preventDefault();
+      if(!goonDirector.active)return;
+      const result=goonDirector.sendCommand(ui("command").value,following?.id);
+      if(!result.handled)logMsg("Director","Try side profile, orbit or group.");
+      ui("command").value="";
+      syncDirector();
+    };
+    for(const type of ["pointerdown","touchstart","wheel"])
+      canvas.addEventListener(type,()=>{if(goonDirector.active)cameraDirector.notifyUserTouch();},{passive:true});
     let nextAuto = performance.now()+2800, autoIndex=0, adaptive=true;
     function team() {
       eventBus.emit({version:1,id:"evt-"+evtCounter++,type:"market.signal",mode:"simulation",
@@ -1149,6 +1224,7 @@
     }
     ui("portrait").onclick=()=>frameFace(!portrait);
     function setCinema(on){
+      if(goonDirector.active)ui("restore").click();
       cinema=on && !relays.reduced;
       document.body.classList.toggle('cinematic',cinema);
       ui('filmBar').hidden=ui('filmCaption').hidden=!cinema;
@@ -1368,13 +1444,18 @@
       // Substep locomotion and IK on slow frames. Only render the final pose.
       const steps = Math.max(1,Math.ceil(dt/.05));
       for(let i=0;i<steps;i++) {
+        if(goonDirector.active){
+          goonDirector.step(dt/steps,relays.reduced);
+          if(!goonDirector.active)syncDirector();
+        }
         briefing.step(dt/steps,relays.reduced);
         agents.forEach(a=>a.update(dt/steps,agents));
         relays.update(dt/steps);
         for(const agent of agents) agent.operator?.expression?.step(dt/steps,relays.reduced);
       }
-      followRelay(dt);
-      if (following && !portrait) {
+      if(goonDirector.active)cameraDirector.update(dt,following,agents,relays.reduced);
+      else followRelay(dt);
+      if (!goonDirector.active && following && !portrait) {
         const p = following.root.position;
         const target = camera.target;
         const w = 1 - Math.exp(-10*dt);

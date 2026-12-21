@@ -189,6 +189,7 @@
 
     function engage(on, initialPreset) {
       active = !!on;
+      pauseTimer = 0;
       if (initialPreset && PRESETS[initialPreset]) {
         presetName = initialPreset;
         elapsed = 0;

@@ -132,9 +132,10 @@
     }
 
     function enter(optsEnter) {
+      if (active) return;
       active = true;
       for (const a of agents) {
-        if (!originalLookByAgent.has(a.id)) originalLookByAgent.set(a.id, a.look || "standard");
+        originalLookByAgent.set(a.id, a.pendingLook || a.look || "standard");
       }
       cameraDirector?.engage(true, optsEnter?.preset || "revealPan");
       onLog?.("Director", "Goon Mode active");

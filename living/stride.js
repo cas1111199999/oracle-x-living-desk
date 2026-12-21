@@ -12,6 +12,7 @@
   }
   let cycles=null;
   function bind(id){
+    const cycle=DeskNaturalGait.createContinuousPhase();
     const offset={ruby:1.3,diamond:0,amethyst:3.4,emerald:5.2}[id]||0;
     const s={clock:offset,pose:0,walk:0,phase:0,style:1,game:0,values:new Float32Array(14)};
     s.step=(dt,agent,reduced)=>{
@@ -25,9 +26,10 @@
       const game=cycles&&agent.walkStyle==="game"?1:0;
       s.game+=((game||0)-s.game)*(free?blend:1);
       const step=gait.swing;
-      if(step)s.phase=(step.foot.side>0?16:0)+16*clamp(step.elapsed/step.duration);
-      else s.phase=gait.next===1?16:0;
-      s.walk+=((free?clamp((speed-.08)/.67):0)-s.walk)*blend;
+      const frame=cycle.step(dt,{speed,active:free,reduced,isSwinging:!!step,
+        swingSide:step?.foot.side,swingProgress:step?step.elapsed/step.duration:0});
+      s.phase=frame.phase;
+      s.walk=frame.walkWeight;
       s.pose+=((free&&!relay&&state==="idle"?1:0)-s.pose)*(1-Math.exp(-dt*6));
       if(!free)s.walk=s.pose=0;
       const fast=agent.walkStyle==="brisk"?1:clamp((speed-1.25)/.92);
