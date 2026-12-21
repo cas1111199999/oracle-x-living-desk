@@ -177,7 +177,12 @@
         <button class="btn team">Send</button>
       </div>
       <div class="cue">
+        <button type="button" class="btn" id="pair">Pair</button>
+        <button type="button" class="btn" id="speak">Play voice</button>
+        <button type="button" class="btn" id="barge">Mic off</button>
         <button type="button" class="btn" id="connect">Connect local</button>
+      </div>
+      <div class="cue">
         <output id="feedback" aria-live="polite">Local controls ready</output>
       </div>
     </form>
@@ -202,6 +207,10 @@
 <script src="./living/camera-director.js"></script>
 <script src="./living/goon-director.js"></script>
 <script src="./living/variant-catalog.js"></script>
+<script src="./living/physiology.js"></script>
+<script src="./living/voice.js"></script>
+<script src="./living/group-choreo.js"></script>
+<script src="./living/studio.js"></script>
 <script src="./living/director-ui.js"></script>
 <script src="./living/strides.js"></script>
 <script src="./living/stride.js"></script>
@@ -398,9 +407,11 @@
         const accent = new BABYLON.StandardMaterial("ports_" + id, scene);
         accent.emissiveColor = BABYLON.Color3.FromHexString(colorHex);
         accent.disableLighting = true;
+        this.ports=[];
         for (const [name, point] of [["source", this.source], ["dock", this.dock]]) {
           const ring = BABYLON.MeshBuilder.CreateTorus(name + "_" + id,
             { diameter: 0.19, thickness: 0.014, tessellation: 24 }, scene);
+          this.ports.push(ring);
           ring.material = accent;
           ring.position.copyFrom(point);
           ring.position.y -= 0.075;
@@ -808,7 +819,7 @@
 
       // Utility Scheduler (called at ~3 Hz)
       decideNextTask(allStations) {
-        if (this.state !== "idle" || this.relayPending || this.relay) return;
+        if (this.stageCue || this.state !== "idle" || this.relayPending || this.relay) return;
         if ((this.stateTimer > 0 || this.response?.presenting) && !this.pendingStation) return;
 
         let chosen = this.pendingStation;
@@ -859,24 +870,25 @@
         let gazeYaw = 0;
         this.shoulderR.rotation.y = 0;
 
-        if (this.relay || this.state === "depart" || (this.state === "navigate" && this.targetStation)) {
+        const mark=this.state==="idle"&&!this.relayPending&&this.stageMark;
+        if (mark || this.relay || this.state === "depart" || (this.state === "navigate" && this.targetStation)) {
           const departing = this.state === "depart";
-          const goal = this.relay?.goal || (departing ? this.exitPos : this.targetStation.standPos);
+          const goal = this.relay?.goal || mark?.goal || (departing ? this.exitPos : this.targetStation.standPos);
           const toGoal = goal.subtract(this.root.position);
           toGoal.y = 0;
           const dist = toGoal.length();
 
-          if (this.relay && dist < .012) {
-            const turn = angleDelta(this.root.rotation.y,this.relay.yaw);
+          if ((this.relay||mark) && dist < (mark?.04:.012)) {
+            const turn = angleDelta(this.root.rotation.y,(this.relay||mark).yaw);
             this.root.rotation.y += Math.max(-5*dt, Math.min(5*dt,turn));
           } else if (departing && (dist < 0.16 || this.stateTimer <= 0)) {
             this.exitPos = null;
             this.state = "idle";
             this.stateTimer = 1 + Math.random() * 2.2;
-          } else if (!this.relay && dist < 0.035) {
+          } else if (!mark && !this.relay && dist < 0.035) {
             this.state = "orient";
             this.stateTimer = 0.78;
-          } else if (!this.relay && this.stateTimer <= 0) {
+          } else if (!mark && !this.relay && this.stateTimer <= 0) {
             logMsg(this.name, "Path blocked. Releasing " + this.targetStation.label + ".");
             this.releaseStation();
             this.state = "idle";
@@ -1115,7 +1127,7 @@
         controls.forEach(mesh => { mesh.isVisible = false; });
         const previous = agent.operator;
         // Bind first so IK uses the same wrist pivot as the weighted hand.
-        const expression=DeskExpression.bind(agent,joint);
+        const expression=DeskExpression.bind(agent,joint,asset);
         agent.shoulderR.position.copyFrom(joint.RightUpperArm.position);
         agent.shoulderR.position.y += lift;
         agent.forearmR.position.copyFrom(joint.RightForearm.position);
@@ -1316,7 +1328,7 @@
     scene.onBeforeRenderObservable.add(() => {
       for (const station of stations) {
         let blocked = false;
-        if (cinema || (watching && relays.active.size)) {
+        if (cinema || stage.active || (watching && relays.active.size)) {
           blocked=true;
         } else if (following) {
           const p = following.root.position, eye = camera.position, st = station.root.position;
@@ -1326,10 +1338,11 @@
           blocked = t > 0 && t < 1 && Math.hypot(x-t*dx,z-t*dz) < 1;
         }
         // Parked crystals should not obscure the operator in a tracking shot.
-        station.signal.visibility = cinema && station.transfer==="ready" ? 0 : 1;
-        station.screen.material.alpha = cinema ? 0 : blocked ? .09 : .92;
+        station.signal.visibility = (cinema||stage.active) && station.transfer==="ready" ? 0 : 1;
+        station.screen.material.alpha = cinema||stage.active ? 0 : blocked ? .09 : .92;
         station.screen.isPickable = !blocked;
-        station.base.visibility = cinema ? 0 : blocked ? .1 : 1;
+        for(const ring of station.ports)ring.isVisible=!stage.active;
+        station.base.visibility = cinema||stage.active ? 0 : blocked ? .1 : 1;
       }
     });
     const rows = agents.map(a => {
@@ -1491,7 +1504,7 @@
       schedulerAcc += dt;
       if (schedulerAcc >= 0.33 && !agents.some(a=>a.loading)) {
         schedulerAcc = 0;
-        if(!relays.reduced) agents.forEach(a => a.decideNextTask(stations));
+        if(!relays.reduced&&!stage.active) agents.forEach(a => a.decideNextTask(stations));
       }
 
       // Substep locomotion and IK on slow frames. Only render the final pose.

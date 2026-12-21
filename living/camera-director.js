@@ -185,7 +185,7 @@
     let presetName = "curveOrbit";
     let elapsed = 0;
     let pauseTimer = 0;
-    let speakerId = null;
+    let speakerId = null, originalOffset = null;
 
     function engage(on, initialPreset) {
       active = !!on;pauseTimer=0;
@@ -194,6 +194,10 @@
         elapsed = 0;
       }
       if (camera) {
+        if(camera.targetScreenOffset){
+          if(active&&originalOffset===null)originalOffset=camera.targetScreenOffset.y;
+          if(!active&&originalOffset!==null){camera.targetScreenOffset.y=originalOffset;originalOffset=null;}
+        }
         camera.upperBetaLimit = active ? 1.88 : 1.52;
       }
     }
@@ -234,7 +238,13 @@
         tx = gf.x;
         tz = gf.z;
         baseYaw = gf.yaw;
-        radius = Math.max(spec.radius, gf.span * 1.45 + 1.35);
+        const sphere=root.DeskChoreo?.bounds(groupAgents);
+        if(sphere){
+          tx=sphere.x;ty=sphere.y;tz=sphere.z;
+          const aspect=(canvas?.clientWidth||1200)/(canvas?.clientHeight||760);
+          const half=Math.atan(Math.tan(spec.fov*.5)*Math.min(1,aspect));
+          radius=Math.max(spec.radius,sphere.radius/Math.sin(half));
+        }else radius = Math.max(spec.radius, gf.span * 1.45 + 1.35);
       } else {
         const focus = targetAgent || (groupAgents && groupAgents[0]);
         const p = focus?.root?.position || focus?.position || { x: 0, z: 0 };
@@ -258,7 +268,15 @@
 
       const width = canvas?.clientWidth || 1200;
       const height = canvas?.clientHeight || 760;
-      radius = portraitRadius(radius, width, height);
+      if(!isGroup||presetName==="groupSpeakerCut")radius = portraitRadius(radius, width, height);
+      // Frame a 2.12 m envelope in the unobscured region. Reveal and face
+      // shots deliberately show a detail instead of the full silhouette.
+      const bottom=clamp((opts?.panel?.offsetHeight||0)/height+.035,0,.37);
+      const top=clamp(62/height,0,.16);
+      if(["catwalkTrail","sideProfile","curveOrbit","lowPower"].includes(presetName)){
+        ty=.98;
+        radius=Math.max(radius,1.06/(Math.tan(spec.fov/2)*(1-top-bottom))+.16);
+      }
       beta = safeBeta(beta, ty, radius, minFloorHeight);
       const alpha = Math.PI / 2 - baseYaw + alphaOffset;
 
@@ -267,6 +285,7 @@
         alpha,
         beta,
         radius,
+        screenOffset:(bottom-top)*radius*Math.tan(spec.fov/2),
         targetX: tx,
         targetY: ty,
         targetZ: tz,
@@ -279,6 +298,7 @@
       const shot = computeShot(dt, targetAgent, groupAgents, reduced);
       if (!shot || !camera) return shot;
       const k = halfLifeAlpha(dt, 0.16);
+      if(camera.targetScreenOffset)camera.targetScreenOffset.y+=(shot.screenOffset-camera.targetScreenOffset.y)*k;
       camera.alpha += angleDelta(camera.alpha, shot.alpha) * k;
       camera.beta += (shot.beta - camera.beta) * k;
       camera.radius += (shot.radius - camera.radius) * k;

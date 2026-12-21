@@ -18,7 +18,7 @@
   }
   function perform(a,goal,weight,look,dt,solve,{lean=0,nod=0,gesture=0}={}) {
     const j = a.operator?.joint;
-    const track = a.relay || a.visualReach;
+    const track = a.relay || a.visualReach || a.stageContact;
     const head = j?.Head || a.head;
     head.computeWorldMatrix(true);
     track.focus=look;
@@ -49,7 +49,7 @@
     const handProfile=a.operator?.expression;
     const up=Q.RotationYawPitchRoll(a.root.rotation.y,-Math.PI/2,0);
     let pivot=goal;
-    if(handProfile) {
+    if(handProfile?.socket) {
       up.multiplyInPlace(handProfile.twist);
       pivot=goal.subtract(handProfile.socket.rotateByQuaternionToRef(up,new V()));
     }

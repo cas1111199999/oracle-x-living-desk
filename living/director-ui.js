@@ -34,7 +34,7 @@
     const el=id=>document.getElementById(id);
     const actor=el("performer"),shot=el("shot"),outfit=el("outfit");
     const feedback=t=>el("feedback").textContent=t;
-    const cam=DeskCameraDirector.create({camera,canvas});
+    const cam=DeskCameraDirector.create({camera,canvas,panel:el("command")});
     const current=()=>agents.find(a=>a.id===actor.value)||agents[0];
     const hero=a=>root.deskLooks?.find(row=>row[0]===a.look)?.[5]?.hero||DeskVariantCatalog.DEFAULT_OPERATOR_HEROES[a.id];
     let snapshot,recognition,addon;
@@ -136,7 +136,7 @@
       if(snapshot)camera.upperBetaLimit=DeskCameraDirector.safeBeta(1.88,camera.target.y,camera.radius,.185);
     });
     return {get active(){return !!snapshot;},exit,
-      animate(dt){if(snapshot)addon?.step(dt);},
+      animate(dt){if(snapshot){director.pump();addon?.step(dt);}},
       step(dt){
         if(!snapshot)return false;
         if(relays.reduced||!director.active){exit();return false;}

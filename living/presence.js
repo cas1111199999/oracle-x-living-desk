@@ -22,11 +22,12 @@
     const random=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296);
     const s={x:0,y:0,close:0,brow:0,due:1.2+random()*2};
     let elapsed=0,age=-1,previous="",tx=0,ty=0,gapX=0,gapY=0,shift=0;
+    let cluster=false;
     let hold=0,fix=.42+random()*.4,dx=0,dy=0;
     s.step=(dt,x,y,action,turn,reduced)=>{
       if(reduced){
         elapsed=hold=tx=ty=gapX=gapY=dx=dy=s.x=s.y=s.close=s.brow=0;
-        age=-1;shift=0;previous="";s.due=2;return;
+        cluster=false;age=-1;shift=0;previous="";s.due=2;return;
       }
       const watch=action==="flight"||action==="absorb"||action==="anticipate";
       const reading=action==="inspect"||action==="pickup"||action==="dock";
@@ -56,8 +57,9 @@
         age=-1;s.close=0;
       }else{
         const pause=changed&&(action==="docked"||action==="return"||previous==="reach");
-        if(age<0&&!reading&&elapsed>1.35&&(s.due<=0||pause||Math.abs(turn)>2.1)){
-          age=0;elapsed=0;s.due=2.65+random()*2.65;
+        if(age<0&&!reading&&elapsed>(cluster?.34:1.35)&&(s.due<=0||pause||Math.abs(turn)>2.1)){
+          cluster=!cluster&&pause&&random()<.38;
+          age=0;elapsed=0;s.due=cluster?.58:2.65+random()*2.65;
         }
         if(age>=0){
           age+=dt;
@@ -70,39 +72,46 @@
     return s;
   }
 
-  // Extrapolate the displayed pose on loss of a reach constraint. Never
-  // filter a live hand target or delay ownership transitions.
+  // Quaternion dead blend. Start from the last *displayed* rotation
+  // and angular velocity, even when another blend is still in flight.
+  // Pose locks are authoritative and never incur a contact lag.
   function recovery(j,Q){
-    const tracks=["Head","LeftUpperArm","LeftForearm","RightUpperArm","RightForearm","RightHand"]
-      .map(name=>({node:j[name],prev:Q.Identity(),last:Q.Identity(),start:Q.Identity(),ahead:Q.Identity()}));
-    let recorded=0,priorStep=0,time=1,constrained=false;
-    const duration=.28,tmp=Q.Identity();
-    return (dt,locked,reduced)=>{
+    const tracks=Object.entries(j).filter(([name,node])=>node&&
+      /^(Head|Spine|Hips|(Left|Right)(UpperArm|Forearm|Hand|Thigh|Shin|Foot))$/.test(name))
+      .map(([name,node])=>({node,limb:/Thigh|Shin|Foot|Hips/.test(name),
+        prev:Q.Identity(),last:Q.Identity(),start:Q.Identity(),velocity:Q.Identity(),valid:0}));
+    let priorStep=0,time=1,previous;
+    const duration=.28,tmp=Q.Identity(),id=Q.Identity();
+    return (dt,locked,reduced,state=locked?"contact":"free",planted=false)=>{
+      const transition=previous!==undefined&&state!==previous;
+      previous=state;
       if(reduced||locked)time=1;
-      else if(constrained&&recorded){
+      else if(transition){
         time=0;
         for(const t of tracks){
           t.start.copyFrom(t.last);
-          const angle=2*Math.acos(unit(Math.abs(Q.Dot(t.prev,t.last))));
-          // Babylon slerp selects the short arc, including q versus -q.
-          const advance=recorded>1&&priorStep>0?Math.min(.055/priorStep,.14/Math.max(angle,.001)):0;
-          Q.SlerpToRef(t.prev,t.last,1+advance,t.ahead);
-          t.ahead.normalize();
+          Q.Inverse(t.prev).multiplyToRef(t.last,t.velocity);
+          if(t.velocity.w<0)t.velocity.scaleInPlace(-1);
+          const angle=2*Math.acos(unit(t.velocity.w));
+          const rate=t.valid>1&&priorStep>0?Math.min(1/priorStep,10/Math.max(angle,1e-6)):0;
+          t.rate=rate;
         }
       }
-      constrained=locked&&!reduced;
       time+=dt;
+      const advance=(1-Math.exp(-14*time))/14;
       for(const t of tracks){
         const q=t.node.rotationQuaternion;
-        if(time<duration){
-          Q.SlerpToRef(t.start,t.ahead,decay(time,.038),tmp);
-          Q.SlerpToRef(tmp,q,ease(time/duration),q);
-          q.normalize();
+        if(!q)continue;
+        if(time<duration&&t.valid&&!(planted&&t.limb)){
+          Q.SlerpToRef(id,t.velocity,advance*t.rate,tmp);tmp.normalize();
+          t.start.multiplyToRef(tmp,tmp);
+          const u=time/duration;
+          Q.SlerpToRef(tmp,q,u*u*u*(10+u*(-15+6*u)),q);q.normalize();
         }
-        t.prev.copyFrom(t.last);
-        t.last.copyFrom(q);
+        t.prev.copyFrom(t.last);t.last.copyFrom(q);
+        t.valid=reduced?0:Math.min(2,t.valid+1);
       }
-      priorStep=dt;recorded=reduced?0:Math.min(2,recorded+1);
+      priorStep=dt;
     };
   }
   root.DeskPresence={eyes,spring,recovery};

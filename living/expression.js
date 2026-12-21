@@ -17,9 +17,10 @@
     hand.position.addInPlace(pivot);
     pivot.setAll(0);
   }
-  function bind(agent,j) {
+  function bind(agent,j,asset) {
+    const face=DeskPhysiology.bind(agent,j,asset);
     const native=!!j.src_pelvis;
-    if(!native && (!j.RightCurl || !j.HairFall))return null;
+    const basic=!native&&(!j.RightCurl||!j.HairFall);
     // Calibrate in the original control frame before changing the pivot.
     // Solve against the same two source landmarks that we measure after IK.
     let socket=fallback,measure=null;
@@ -113,7 +114,7 @@
         continue;
       }
       if(j[side+'Eye'])eyes.push({eye:j[side+'Eye'],lid:j[side+'Lid']});
-      hands.push({base:j[side+'Curl'],tip:j[side+'Tips'],thumb:j[side+'Thumb'],sign:side==='Left'?-1:1});
+      if(!basic)hands.push({base:j[side+'Curl'],tip:j[side+'Tips'],thumb:j[side+'Thumb'],sign:side==='Left'?-1:1});
     }
     const gaze=DeskPresence.eyes(agent.id),recover=DeskPresence.recovery(j,Q);
     const trailing=DeskPresence.spring(11),lateral=DeskPresence.spring(10);
@@ -133,7 +134,7 @@
     }
     const spin=(bone,y,x,z)=>Q.RotationYawPitchRollToRef(y,x,z,bone.rotationQuaternion ||= Q.Identity());
     function step(dt,reduced) {
-      const r=agent.relay||agent.visualReach, current=agent.root.rotation.y;
+      const r=agent.relay||agent.visualReach||agent.stageContact, current=agent.root.rotation.y;
       const fast=1-Math.exp(-20*dt);
       const d=current-yaw;
       turn+=fast*(clamp(Math.atan2(Math.sin(d),Math.cos(d))/Math.max(.001,dt),5)-turn);
@@ -146,7 +147,9 @@
       if(reduced)turn=0;
       const tail=trailing(wind,dt,reduced),drag=lateral(.034*turn,dt,reduced);
       const action=r?.action||(r?"reach":agent.state);
-      recover(dt,!!r&&action!=="return",reduced);
+      const locked=!!r&&action!=="return"||!!agent.stageContact;
+      recover(dt,locked,reduced,locked?"lock:"+action:
+        [action,agent.walkStyle,agent.motion?.accent,agent.clipKey,agent.stageCue].join("|"),true);
       for(const b of secondary.step(dt,{speed,yaw:current,pelvisY:agent.pelvis?.position.y,recoil:tug},reduced))
         spin(b.node,b.yaw,b.pitch,b.roll);
       if(j.HairFall)spin(j.HairFall,-drag,tail,.4*drag);
@@ -211,8 +214,8 @@
       const affect=!reduced&&!r&&agent.response;
       // Compiled extended rigs use identity joint rotations, +Z forward.
       if(native&&j.src_jaw)spin(j.src_jaw,0,.13*(affect?.mouth||0),0);
-      if(!eyes.length)return;
-      const focus=r?.focus||agent.attention;
+      if(!eyes.length){face(dt,reduced,affect,gaze);return;}
+      const focus=r?.focus||agent.stageContact?.focus||agent.attention;
       let x=0,y=0;
       if(focus&&!reduced){
         j.Head.computeWorldMatrix(true).invertToRef(inverse);
@@ -220,6 +223,9 @@
         v.subtractInPlace(origin);
         x=clamp(Math.atan2(v.x,Math.max(.04,v.z)),.28);
         y=clamp(-Math.atan2(v.y,Math.max(.04,Math.hypot(v.x,v.z))),.225);
+      }
+      if(affect?.presenting&&Math.sin(agent.motion.clock*2.6)>.79){
+        x=clamp(x+.105,.28);y=clamp(y+.065,.225);
       }
       gaze.step(dt,x,y,action,turn,reduced);
       const {close}=gaze;
@@ -239,8 +245,9 @@
         }
         if(brow)brow.position.y=rest+.0019*gaze.brow+(affect?.brow||0)-.0005*close;
       }
+      face(dt,reduced,affect,gaze);
     }
-    return {step,socket,twist,measure,gaze};
+    return basic?{step}:{step,socket,twist,measure,gaze};
   }
   root.DeskExpression={bind};
 })(globalThis);

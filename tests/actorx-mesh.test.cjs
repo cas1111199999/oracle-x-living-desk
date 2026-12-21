@@ -44,3 +44,14 @@ test("ActorX rejects truncation, bad parents, face indices and invalid weights",
     assert.throws(()=>decodeActorX(b),re);
   }
 });
+
+test("ActorX corrective names and point-space deltas survive axis conversion",()=>{
+  const b=Buffer.concat([mesh(),block("MRPHINFO",68,1,b=>{b.write("Smile");b.writeUInt32LE(1,64)}),
+    block("MRPHDATA",28,1,b=>{b.writeFloatLE(3,8);b.writeFloatLE(.5,16);b.writeUInt32LE(1,24)})]);
+  const m=decodeActorX(b).g.meshes[0];
+  assert.deepEqual(m.extras.targetNames,["Smile"]);
+  assert.ok(Math.abs(m.primitives[0].targets[0].POSITION[4]-.03)<1e-7);
+  assert.equal(m.primitives[0].targets[0].NORMAL[5],-.5);
+  b.writeUInt32LE(300,b.length-4);
+  assert.throws(()=>decodeActorX(b),/morph point/);
+});

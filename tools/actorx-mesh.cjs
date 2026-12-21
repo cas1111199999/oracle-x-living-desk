@@ -77,6 +77,33 @@ function decodeActorX(b){
       groups[m].push(idx);
     }
   }
+  // ActorX stores deltas per point. Expand through the wedge map, including
+  // seam duplicates, before simplification remaps the retained vertices.
+  const targets=[],targetNames=[];
+  if(chunks.has("MRPHINFO")||chunks.has("MRPHDATA")){
+    const info=chunk("MRPHINFO",68,256),data=chunk("MRPHDATA",28,3000000);
+    if(info.count*count>12000000)fail("morph memory budget");
+    const first=new Int32Array(pts.count).fill(-1),next=new Int32Array(count);
+    for(let i=0;i<count;i++){
+      const point=u(wedges.i+16*i);next[i]=first[point];first[point]=i;
+    }
+    let k=0;
+    for(let i=0;i<info.count;i++){
+      const at=info.i+i*68,label=name(at,64),end=k+u(at+64);
+      if(!label||targetNames.includes(label)||end>data.count)fail("invalid morph header");
+      const POSITION=new Float32Array(count*3),NORMAL=new Float32Array(count*3);
+      for(;k<end;k++){
+        const base=data.i+k*28,point=u(base+24);
+        if(point>=pts.count)fail("invalid morph point");
+        const dp=xyz(base).map(x=>x*.01),dn=xyz(base+12);
+        for(let v=first[point];v!==-1;v=next[v]){
+          POSITION.set(dp,v*3);NORMAL.set(dn,v*3);
+        }
+      }
+      targets.push({POSITION,NORMAL});targetNames.push(label);
+    }
+    if(k!==data.count)fail("extra morph data");
+  }
   const primitives=[];
   for(const [material,group] of groups.entries()){
     if(!group.length)continue;
@@ -90,9 +117,9 @@ function decodeActorX(b){
       dot+=(y*w-z*v)*n[a]+(z*u-x*w)*n[a+1]+(x*v-y*u)*n[a+2];
     }
     if(dot<0)for(let k=0;k<group.length;k+=3)[group[k],group[k+1]]=[group[k+1],group[k]];
-    primitives.push({material,attributes:attr,indices:Uint32Array.from(group)});
+    primitives.push({material,...(targets.length?{targets}:{}),attributes:attr,indices:Uint32Array.from(group)});
   }
-  return {g:{nodes,skins:[{joints:nodes.map((_,i)=>i)}],materials,meshes:[{primitives}]},
+  return {g:{nodes,skins:[{joints:nodes.map((_,i)=>i)}],materials,meshes:[{primitives,extras:{targetNames}}]},
     read:array=>array.slice()};
 }
 module.exports={decodeActorX};

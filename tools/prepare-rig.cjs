@@ -175,6 +175,31 @@ async function convert(input,dir,output) {
       pbr.baseColorTexture=surface.emissiveTexture={index:byFile.get(key)};
       surface.emissiveFactor=pbr.baseColorFactor.slice(0,3).map(x=>x*.4);
     }else if(!mat.tint)console.warn('No diffuse map for',name);
+    if(mat.cornea){
+      const opacity=mat.opacity??.12;
+      if(!Number.isFinite(opacity)||opacity<0||opacity>.45)throw Error("Bad corneal opacity");
+      surface.alphaMode="BLEND";
+      pbr.baseColorFactor=[.82,.92,1,opacity];
+      pbr.metallicFactor=0;pbr.roughnessFactor=.09;
+      delete pbr.baseColorTexture;delete surface.emissiveTexture;
+      surface.emissiveFactor=[0,0,0];
+      surface.extras={deskCornea:true};
+    }
+    if(mat.wrinkle){
+      // Babylon PBR detail uses alpha and green for tangent-space X and Y.
+      // Store only a self-contained packed PNG, never the original path.
+      if(typeof mat.wrinkle!=="string"||path.basename(mat.wrinkle)!==mat.wrinkle||!mat.wrinkle.endsWith(".png"))
+        throw Error("Expected local wrinkle normal PNG");
+      const {data,info}=await sharp(path.join(dir,mat.wrinkle))
+        .resize({width:512,height:512,fit:"inside",withoutEnlargement:true})
+        .toColourspace("srgb").ensureAlpha().raw().toBuffer({resolveWithObject:true});
+      for(let i=0;i<data.length;i+=4){
+        data[i+3]=data[i];data[i]=data[i+2]=128;
+        if(mat.flipGreen!==false)data[i+1]=255-data[i+1];
+      }
+      const bytes=await sharp(data,{raw:info}).png().toBuffer();
+      surface.extras={...surface.extras,deskWrinkle:bytes.toString("base64")};
+    }
     if(mat.normal){
       const scale=mat.normalScale??1;
       if(!Number.isFinite(scale)||scale<0||scale>2)throw Error("Bad normal strength");
@@ -209,12 +234,23 @@ async function convert(input,dir,output) {
     const sub=(arr,k,Type=Float32Array)=>{const r=new Type(keep.length*k);keep.forEach((v,i)=>r.set(arr.subarray(v*k,v*k+k),i*k));return r;};
     const attributes={POSITION:accessor(sub(ps,3),'VEC3',3),NORMAL:accessor(sub(ns,3),'VEC3',3),TEXCOORD_0:accessor(sub(uv,2),'VEC2',2),JOINTS_0:accessor(sub(js,4,Uint16Array),'VEC4',4),WEIGHTS_0:accessor(sub(ws,4),'VEC4',4)};
     const indices=accessor(ix.map(x=>remap.get(x)),'SCALAR',1);
-    primitives.push({attributes,indices,material:materials.push(surface)-1});triangles+=ix.length/3;
+    const targets=(pr.targets||[]).map(t=>{
+      const result={};
+      for(const name of ["POSITION","NORMAL","TANGENT"])if(t[name]!=null){
+        const values=read(t[name],3);
+        if(values.length!==ps.length)throw Error("Mismatched corrective size");
+        result[name]=accessor(sub(values,3),"VEC3",3);
+      }
+      if(!Object.keys(result).length)throw Error("Empty corrective");
+      return result;
+    });
+    primitives.push({attributes,indices,...(targets.length?{targets}:{}),material:materials.push(surface)-1});triangles+=ix.length/3;
   }
   if(!primitives.length)throw Error('No visible primitives');
   nodes.push({mesh:0,skin:0,name:'Operator'});
   const data={asset:{version:'2.0',generator:'Living Desk rig adapter'},scene:0,scenes:[{nodes:[0,nodes.length-1]}],nodes,
-   meshes:[{primitives}],skins:[{name:'LivingDesk.extended.1',joints,skeleton:0,inverseBindMatrices:ib}],images,textures,materials,accessors:acc,bufferViews:views,buffers:[{byteLength:length}]};
+   meshes:[{primitives,weights:g.meshes[0].weights,
+     extras:{targetNames:g.meshes[0].extras?.targetNames}}],skins:[{name:'LivingDesk.extended.1',joints,skeleton:0,inverseBindMatrices:ib}],images,textures,materials,accessors:acc,bufferViews:views,buffers:[{byteLength:length}]};
   const outputBytes=core.packGlb(data,Buffer.concat(pieces));
   fs.writeFileSync(output,outputBytes,{flag:'wx'});
   console.log(output,triangles,'triangles',joints.length,'joints',images.length,'textures',length,'bytes');

@@ -116,6 +116,14 @@ async function inspectDirector(page,width){
   await page.fill("#intent","side view for 8 seconds");
   await page.press("#intent","Enter");
   assert.equal(await page.inputValue("#shot"),"sideProfile");
+  await page.waitForTimeout(1400);
+  assert.ok(await page.evaluate(()=>{
+    const {scene,agents}=probe.args,c=scene.activeCamera,e=scene.getEngine();
+    const origin=agents.find(a=>a.id===document.getElementById("performer").value).root.position;
+    const project=y=>BABYLON.Vector3.Project(origin.add(new BABYLON.Vector3(0,y,0)),BABYLON.Matrix.Identity(),
+      scene.getTransformMatrix(),c.viewport.toGlobal(e.getRenderWidth(),e.getRenderHeight())).y*innerHeight/e.getRenderHeight();
+    return project(1.88)>45&&project(0)<document.getElementById("command").getBoundingClientRect().top;
+  }),"Side view hidden behind controls");
   await capture(page,width+"-director");
   await page.click("#stageExit");
   assert.ok(await page.isHidden("#director"));
@@ -288,6 +296,20 @@ async function wardrobe(browser) {
     if(Math.abs(Q.Dot(hand,pose))<.999999)throw Error("Reacquired contact delayed");
     for(let i=0;i<18;i++){set(Q.Identity());recover(.02,false,false);}
     if(hand.w!==1)throw Error("Residual correction");
+    for(const hz of [20,30,60,120]){
+      const update=DeskPresence.recovery(rig,Q);
+      const dt=1/hz;
+      set(Q.Identity());update(dt,false,false,"idle");
+      for(let i=0;i<hz;i++){
+        const last=hand.clone(),id=Math.floor(i*10/hz);
+        set(Q.RotationYawPitchRoll(id%2?-.75:.75,0,0).scale(i%2?-1:1));
+        update(dt,false,false,"transition"+id);
+        const angle=2*Math.acos(Math.min(1,Math.abs(Q.Dot(last,hand))));
+        if(!Number.isFinite(angle)||angle>14*dt)throw Error("Interrupted blend "+hz+" Hz");
+      }
+      for(let i=0;i<hz;i++){set(Q.Identity());update(dt,false,false,"idle");}
+      if(hand.w!==1)throw Error("Blend failed to settle at "+hz+" Hz");
+    }
     // Sample without advancing the simulation or mutating active joints.
     let count=0;
     for(const clip of Object.values(window.deskIdles || {})) {

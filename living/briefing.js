@@ -98,7 +98,8 @@
         s.nod=attention ? (speaker?.072:.105)*pulse(t,28,31)
           +.046*pulse(t,65,21)-.024*pulse(t,14,17):0;
         s.emphasis=attention&&speaker ? (pulse(t,8,64)+.58*pulse(t,77,55))*(.75+.4*s.d):0;
-        s.mouth=!agent.relay&&!agent.visualReach&&speaker&&voice?.started ?
+        s.mouth=!agent.relay&&!agent.visualReach&&speaker&&voice?.started&&voice.measured?agent.viseme?.open||0:
+          !agent.relay&&!agent.visualReach&&speaker&&voice?.started ?
           (.28+.72*pulse(masterFrame-voice.beat,0,13))*(.62+.38*Math.sin(masterFrame*.43)):0;
       }
     }
@@ -176,7 +177,9 @@
             if(reduced())return;
             group.stop();
             status="";
-            const audio=aloud?speak(root,speaker.name+". "+row.finding,()=>group.frame,v=>{status=v;draw();}):null;
+            const text=speaker.name+". "+row.finding,update=v=>{status=v;draw();};
+            const audio=!aloud?null:root.deskLocalSpeech?
+              root.DeskVoice.play(speaker,{text},update):speak(root,text,()=>group.frame,update);
             if(aloud&&!audio)status="Text only";
             if(!group.review(row,audio)){audio?.stop();return;}
             panel.close();
