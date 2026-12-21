@@ -1013,12 +1013,13 @@
         asset.addAllToScene();
         controls.forEach(mesh => { mesh.isVisible = false; });
         const previous = agent.operator;
-        // Match the control pivots to the loaded shoulder, elbow and palm.
+        // Bind first so IK uses the same wrist pivot as the weighted hand.
+        const expression=DeskExpression.bind(agent,joint);
         agent.shoulderR.position.copyFrom(joint.RightUpperArm.position);
         agent.shoulderR.position.y += lift;
         agent.forearmR.position.copyFrom(joint.RightForearm.position);
         agent.hand.position.copyFrom(joint.RightHand.position);
-        agent.operator = { joint, sync, asset, local: !!localFile, expression:DeskExpression.bind(agent,joint) };
+        agent.operator = { joint, sync, asset, local: !!localFile, expression };
         previous?.asset.dispose();
         return true;
       } catch (error) {
