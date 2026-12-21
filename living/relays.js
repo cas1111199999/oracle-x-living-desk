@@ -19,7 +19,7 @@
     return null;
   }
 
-  function create({scene,agents,stations,solve,log}) {
+  function create({scene,agents,stations,solve,log,briefing}) {
     const coordinator=OracleRelayCoordinator.create({maxJobs:8,leaseMs:22000,historyLimit:128});
     const byId=Object.fromEntries(agents.map(a=>[a.id,a]));
     const desk=Object.fromEntries(stations.map(s=>[s.id,s]));
@@ -27,7 +27,7 @@
     const slots=[0,1].map(i=>DeskHologram.create(scene,i));
     const prefers=matchMedia("(prefers-reduced-motion: reduce)");
     const metrics={completed:0,recovered:0,latency:null,last:null};
-    let reduced=prefers.matches, due=0;
+    let stopping=false,reduced=prefers.matches, due=0;
     function enqueue(evt) {
       const ids=route(evt);
       if (!ids || evt.mode!=="simulation") return false;
@@ -97,9 +97,10 @@
       if (!recovered) {
         job.port="dock";
         const v=job.samples, latest=v.at(-1);
+        const elevated=v.filter(x=>x>=75).length;
         const finding={
           diamond:"sample change "+(latest-v.at(-2)).toFixed(1),
-          emerald:v.filter(x=>x>=75).length+" elevated samples",
+          emerald:elevated+" elevated sample"+(elevated===1?"":"s"),
           amethyst:"scenario range "+Math.min(...v).toFixed(0)+"–"+Math.max(...v).toFixed(0)
         }[b.id];
         job.findings.push(finding);
@@ -111,6 +112,8 @@
       free(a,source);
       free(b,dest);
       due=0;
+      if(!recovered)briefing?.record({id:job.id,kind:job.kind,hop:result.completedHops,
+        from:a.id,to:b.id,finding:job.findings.at(-1)},stopping||reduced||result.status==="stopped-after-dock");
       const message=job.id+" · "+result.completedHops+(result.completedHops===1 ? " hop · " : " hops · ");
       if (result.status==="awaiting-pickup") {
         log(b.name,message+"stored at "+dest.label);
@@ -148,12 +151,15 @@
     }
     function stop(reason="cancelled",instant=false) {
       const now=performance.now();
+      stopping=true;
+      briefing?.stop();
       for (const id of jobs.keys()) coordinator.cancel(id,now);
       for (const l of active.values()) recover(l,reason,instant);
       for (const id of jobs.keys()) {
         if (![...active.values()].some(l=>l.job.id===id)) jobs.delete(id);
       }
       due=0;
+      stopping=false;
     }
     function schedule(now) {
       const snapshot=coordinator.snapshot();

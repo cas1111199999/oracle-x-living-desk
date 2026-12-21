@@ -81,6 +81,14 @@
   <link rel="stylesheet" href="./living/desk.css">
 </head>
 <body>
+<dialog id="briefing" aria-labelledby="briefTitle">
+  <form method="dialog"><button class="btn">Close</button></form>
+  <h2 id="briefTitle">Team briefing</h2>
+  <p>Simulation · Last 32 handoffs in this tab. Read aloud uses a local English voice when available. Exit cinema to stop.</p>
+  <button class="btn" id="forgetBrief">Clear history</button>
+  <div id="reports"></div>
+</dialog>
+<div id="briefCaption" role="status" hidden></div>
 <dialog id="wardrobe" aria-labelledby="wtitle">
   <div class="wardrobeHead">
     <button class="btn" id="closeRoster">Done</button>
@@ -136,7 +144,7 @@
   </div>
   <div class="hud-bottom">
     <div class="card" aria-label="Agent Status">
-      <h3>Tap to follow <button id="openRoster">Wardrobe</button></h3>
+      <h3>Follow <button id="openBrief">Briefing</button> <button id="openRoster">Wardrobe</button></h3>
       <div id="agentList"></div>
     </div>
     <div class="card" aria-label="Activity Log">
@@ -164,6 +172,7 @@
 <script src="./living/stride.js"></script>
 <script src="./living/idle.js"></script>
 <script src="./living/presence.js"></script>
+<script src="./living/briefing.js"></script>
 <script src="./living/expression.js"></script>
 <script src="./living/deck.js"></script>
 <script src="./living/pose.js"></script>
@@ -717,7 +726,7 @@
       // Utility Scheduler (called at ~3 Hz)
       decideNextTask(allStations) {
         if (this.state !== "idle" || this.relayPending || this.relay) return;
-        if (this.stateTimer > 0 && !this.pendingStation) return;
+        if ((this.stateTimer > 0 || this.response?.presenting) && !this.pendingStation) return;
 
         let chosen = this.pendingStation;
         if (chosen) {
@@ -871,7 +880,7 @@
         // Acknowledge a passing colleague without turning the feet.
         this.attention=null;
         if (this.state==="idle" && !relays.reduced) {
-          const other=allAgents.find(b=>b!==this && b.strideSpeed>.3 &&
+          const other=this.response?.peer||allAgents.find(b=>b!==this && b.strideSpeed>.3 &&
             BABYLON.Vector3.DistanceSquared(this.root.position,b.root.position)<2.25);
           if(other)this.attention=other.operator?.joint.Head.getAbsolutePosition();
           if (other) gazeYaw=Math.max(-.52,Math.min(.52,angleDelta(yaw,DeskPose.bearing(this,other.root.position))));
@@ -897,11 +906,11 @@
           const size = Math.max(.4,1-4*(foot.y-ANKLE));
           shadow.scaling.set(.113*size,.196*size,1);
         }
-        this.armL.rotation.x = ease(this.armL.rotation.x, swing + gesture.leftArmPitch, blend);
+        this.armL.rotation.x = ease(this.armL.rotation.x, swing + gesture.leftArmPitch-.18*(this.response?.emphasis||0), blend);
         this.upperArmR.rotation.x = ease(this.upperArmR.rotation.x, -swing, blend);
         this.forearmR.rotation.x = ease(this.forearmR.rotation.x, -0.15 - 0.09 * this.strideSpeed, blend);
         this.head.rotation.y = ease(this.head.rotation.y, gazeYaw + gesture.lookYaw, blend);
-        this.head.rotation.x = ease(this.head.rotation.x, this.state === "reach" ? 0.23 : gesture.lookPitch, blend);
+        this.head.rotation.x = ease(this.head.rotation.x, this.state === "reach" ? 0.23 : gesture.lookPitch+(this.response?.nod||0), blend);
 
         this.operator?.sync();
         this.operator?.idle?.(dt,this,relays.reduced);
@@ -976,7 +985,7 @@
           if (joint.Visor) joint.Visor.scaling.y = agent.visor.scaling.y;
           const w=ready?m.walk:0;
           rotate("LeftUpperArm",.12*stance,agent.armL.rotation.x*(1-.72*w)+v[6]+.17*stance);
-          rotate("LeftForearm",0,-0.15-0.09*agent.strideSpeed+(agent.gesture?.leftElbowPitch || 0)-v[7]-.17*Math.max(0,stance));
+          rotate("LeftForearm",0,-0.15-0.09*agent.strideSpeed+(agent.gesture?.leftElbowPitch || 0)-.42*(agent.response?.emphasis||0)-v[7]-.17*Math.max(0,stance));
           rotate("RightUpperArm",agent.shoulderR.rotation.y-.12*stance,agent.upperArmR.rotation.x*(1-.72*w)+v[8]-.17*stance);
           rotate("RightForearm",0,agent.forearmR.rotation.x-v[9]-.17*Math.max(0,-stance));
           roll("LeftUpperArm",-spread+.052*stance+v[12]);
@@ -1028,7 +1037,12 @@
       }
     }
     const {catalog,swap}=DeskWardrobe.attach(agents,equip,()=>following,logMsg);
-    const relays = DeskRelays.create({scene,agents,stations,solve:armAngles,log:logMsg});
+    const briefing=DeskBriefing.attach(agents,a=>{
+      if(a!==following)rows[agents.indexOf(a)].click();
+      setCinema(true);
+      frameFace(true);
+    },()=>relays.reduced);
+    const relays = DeskRelays.create({scene,agents,stations,solve:armAngles,log:logMsg,briefing});
     // Subscribe Agents to Simulated Event Bus
     eventBus.on(evt => {
       if (evt.type === "market.signal") {
@@ -1140,6 +1154,7 @@
       ui('filmBar').hidden=ui('filmCaption').hidden=!cinema;
       for(const ring of portRings)ring.isVisible=!cinema;
       frameFace(false);
+      if(!cinema)briefing.stop();
       if(cinema){
         if(!following) {
           if(!relays.busy) team();
@@ -1353,6 +1368,7 @@
       // Substep locomotion and IK on slow frames. Only render the final pose.
       const steps = Math.max(1,Math.ceil(dt/.05));
       for(let i=0;i<steps;i++) {
+        briefing.step(dt/steps,relays.reduced);
         agents.forEach(a=>a.update(dt/steps,agents));
         relays.update(dt/steps);
         for(const agent of agents) agent.operator?.expression?.step(dt/steps,relays.reduced);

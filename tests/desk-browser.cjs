@@ -130,6 +130,47 @@ async function run(browser,width,height) {
   await page.click("#overview");
   await page.click(".agent-row");
   await page.click("#overview");
+  await page.click("#openBrief");
+  assert.equal(await page.locator("#reports article").count(),4);
+  assert.equal(await page.locator("#reports small").filter({hasText:"evt-1"}).count(),3);
+  assert.ok(await page.evaluate(()=>document.querySelector("#briefing").scrollWidth<=document.querySelector("#briefing").clientWidth));
+  await capture(page,width+"-briefing");
+  await page.getByRole("button",{name:"Review",exact:true}).first().click();
+  await page.waitForFunction(()=>document.body.classList.contains("cinematic") &&
+    !document.getElementById("briefCaption").hidden);
+  await page.waitForTimeout(850);
+  await capture(page,width+"-review");
+  await page.click("#leaveCinema");
+  assert.ok(await page.isHidden("#briefCaption"));
+  await page.click("#openBrief");
+  if(width===390){
+    await page.getByRole("button",{name:"Review relay",exact:true}).click();
+    for(const name of ["Diamond","Emerald","Amethyst"]){
+      await page.waitForFunction(n=>document.getElementById("briefCaption").textContent.startsWith(n)&&
+        document.getElementById("filmCaption").textContent.startsWith(n),name,{timeout:12000});
+    }
+    await page.click("#leaveCinema");
+    await page.click("#openBrief");
+  }
+  if(process.env.DESK_STATIC_DIR && width===390){
+    // Drive real linked jaw nodes with mock local speech events, no audio.
+    await page.evaluate(()=>{
+      Object.defineProperty(window,"speechSynthesis",{value:{
+        getVoices:()=>[{localService:true,lang:"en-US"}],
+        speak(u){u.onstart();u.onboundary();},cancel(){probe.silenced=true;}
+      }});
+      Object.defineProperty(window,"SpeechSynthesisUtterance",{value:class{}});
+    });
+    await page.locator("#reports article").filter({hasText:"scenario range"}).first().getByText("Read aloud").click();
+    await page.waitForFunction(()=>probe.args.agents.some(a=>a.response.mouth>0 &&
+      a.operator.joint.src_jaw?.rotationQuaternion.x>.001));
+    await page.click("#leaveCinema");
+    await page.waitForFunction(()=>probe.silenced && probe.args.agents.every(a=>!a.response.mouth));
+    await page.click("#openBrief");
+  }
+  await page.click("#forgetBrief");
+  assert.equal(await page.locator("#reports article").count(),0);
+  await page.click("#briefing form button");
   await page.click("#btnQuality");
   await page.check("#reduce");
   await page.click("#btnRisk");

@@ -98,3 +98,18 @@ input {accent-color:#5cf3d6}
 #walkStyle{min-width:0;width:auto}
 #lookFollow{min-width:76px;font-size:14px}
 @media(max-height:500px){#wardrobe .wardrobeHead{position:static}}
+#openBrief {float:right;margin:-6px 0 0 6px;min-height:27px;padding:4px 9px;border:1px solid #395877;border-radius:7px;color:#c5e8ff;background:#172e48;cursor:pointer;font-size:12px}
+#briefing {margin:auto;width:min(410px,94vw);max-height:82dvh;border:1px solid #35526b;border-radius:18px;padding:19px;background:#0a1626;color:#edf7ff;overscroll-behavior:contain}
+#briefing::backdrop {background:#040c18a6}
+#briefing form {float:right}
+#briefing h2 {font-size:20px;line-height:38px}
+#briefing p,#reports {font-size:13px;line-height:1.5;color:#a8bed4;margin:10px 0}
+#briefing .btn {display:inline-flex;align-items:center;min-height:40px;padding:6px 9px;font-size:12px;margin-top:3px}
+#reports article {border-top:1px solid #253b54;padding:14px 0;overflow-wrap:anywhere}
+#reports small {color:#71e8d4;letter-spacing:.05em;font-size:12px}
+#reports strong {display:block;font-size:17px;color:white;margin:3px 0 10px;font-weight:500}
+#reports button+button {margin-left:5px}
+#reports button:nth-of-type(3) {background:#163834;color:#90f9e5}
+#briefCaption:not([hidden]) {position:fixed;z-index:9;left:50%;transform:translateX(-50%);width:max-content;max-width:94vw;bottom:185px;color:#d5fff5;background:#0a192cee;border:1px solid #39665c;pointer-events:none;font-size:13px;padding:8px 12px;border-radius:12px}
+@media(max-width:1020px),(pointer:coarse){#briefCaption:not([hidden]){bottom:236px}}
+.cinematic #briefCaption:not([hidden]) {bottom:calc(72px + env(safe-area-inset-bottom))}

@@ -141,6 +141,9 @@
         spin(h.tip,0,0,-h.sign*.53*f);
         spin(h.thumb,-h.sign*.28*f,.26*f,0);
       }
+      const affect=!reduced&&!r&&agent.response;
+      // Compiled extended rigs use identity joint rotations, +Z forward.
+      if(native&&j.src_jaw)spin(j.src_jaw,0,.13*(affect?.mouth||0),0);
       if(!eyes.length)return;
       const focus=r?.focus||agent.attention;
       let x=0,y=0;
@@ -164,10 +167,10 @@
           lid.position.z=top.z+.0015*Math.sin(Math.PI*close)+.001*close;
         }
         if(lower){
-          lower.position.y=bottom.y+gap*(.22*close-.24*gaze.y*(1-close));
+          lower.position.y=bottom.y+gap*(.22*close-.24*gaze.y*(1-close))+(affect?.lid||0)*(1-close);
           lower.position.z=bottom.z+.001*close;
         }
-        if(brow)brow.position.y=rest+.0019*gaze.brow-.0005*close;
+        if(brow)brow.position.y=rest+.0019*gaze.brow+(affect?.brow||0)-.0005*close;
       }
     }
     return {step,socket,twist,measure,gaze};
