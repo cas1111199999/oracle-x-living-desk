@@ -77,6 +77,14 @@ const listen=(s,p)=>new Promise((ok,fail)=>s.once("error",fail).listen(p,"127.0.
         const [a,b]=probe.agents;
         if(a.stageContact&&b.stageContact)minGap=Math.min(minGap,BABYLON.Vector3.Distance(DeskPose.palm(a),DeskPose.palm(b)));
       });
+      window.contacts={links:op.expression?.contact?.stats.links||0,frames:0,peak:0};
+      s.onAfterRenderObservable.add(()=>{
+        const stats=op.expression?.contact?.stats;
+        if(stats?.corrected){
+          contacts.frames++;
+          contacts.peak=Math.max(contacts.peak,stats.peak);
+        }
+      });
       const m=sk.getTransformMatrices(mesh);
       return {version:BABYLON.Engine.Version,local:op.local,shapes:mesh.morphTargetManager?.numTargets||0,
         bones:sk.bones.length,bytes:m.byteLength,storage:m.constructor.name,gpu:mesh.computeBonesUsingShaders,
@@ -123,6 +131,10 @@ const listen=(s,p)=>new Promise((ok,fail)=>s.once("error",fail).listen(p,"127.0.
       await page.waitForFunction(()=>probe.agents.every(a=>!a.stageContact&&!a.stageCue&&!a.stagePAD)&&!DeskVoice.active);
       assert.deepEqual(await stats(),base);assert.deepEqual(errors,[]);
       console.log("Restored",base);
+      const contacts=await page.evaluate(()=>window.contacts);
+      console.log("Secondary contacts",contacts);
+      assert.ok(contacts.peak<=.34);
+      if(process.env.CHECK_CONTACT)assert.ok(contacts.links>0&&contacts.frames>0);
       if(process.env.RIG_FILE){
         await page.click("#stageOpen");
         await page.selectOption("#performer","ruby");

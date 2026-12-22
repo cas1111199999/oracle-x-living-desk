@@ -319,10 +319,45 @@ async function directorWardrobe(browser){
   }finally{server.close();}
 }
 
+function checkSecondaryContact(){
+  const {scene}=probe.args,{Vector3:V,Quaternion:Q,TransformNode}=BABYLON;
+  const root=new TransformNode("volume-test",scene);
+  const make=(name,x,y,z,parent=root)=>{
+    const n=new TransformNode(name,scene);
+    n.parent=parent;n.position.set(x,y,z);n.rotationQuaternion=Q.Identity();return n;
+  };
+  try{
+    const rib=make("Spine",0,0,0),head=make("Head",0,.22,0);
+    const parent=make("hair",.16,.1,0),tip=make("end",0,0,.1,parent);
+    const solver=DeskSecondaryContact.bind({Spine:rib,Head:head},[{bones:[parent,tip]}]);
+    for(const hz of [20,30,60,120]){
+      let corrections=0;
+      for(let i=0;i<hz;i++){
+        root.rotation.y=i/hz;
+        rib.position.x=head.position.x=.085*Math.sin(Math.PI*i/hz);
+        parent.rotationQuaternion.copyFrom(Q.Identity());
+        solver.step(1/hz,false);
+        tip.computeWorldMatrix(true);
+        const end=tip.getAbsolutePosition(),base=parent.getAbsolutePosition();
+        if(Math.abs(V.Distance(base,end)-.1)>1e-5)throw Error("Stretched secondary link");
+        const mid=V.Center(base,end),nearest=V.Zero();
+        DeskSecondaryContact.closest(mid,rib.getAbsolutePosition(),head.getAbsolutePosition(),nearest);
+        if(V.Distance(mid,nearest)<.10099)throw Error("Hair crossed moving shoulder at "+hz);
+        if(solver.stats.corrected)corrections++;
+      }
+      if(!corrections)throw Error("Missing secondary response");
+      parent.rotationQuaternion.copyFrom(Q.Identity());
+      solver.step(1/hz,true);
+      if(parent.rotationQuaternion.w!==1)throw Error("Residual correction with reduced motion");
+    }
+  }finally{root.dispose();}
+}
+
 async function wardrobe(browser) {
   const page=await open(browser,390,844);
   await page.check("#reduce");
   await page.evaluate(checkWristPivots);
+  await page.evaluate(checkSecondaryContact);
   const checked=await page.evaluate(()=>{
     // Exercise Babylon's actual slerp implementation across the q/-q seam.
     const Q=BABYLON.Quaternion,rig={};

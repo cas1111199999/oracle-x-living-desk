@@ -68,6 +68,7 @@
       layers.get(key).bones.push(node);
     }
     chains.push(...layers.values());
+    const contact=native?DeskSecondaryContact.bind(j,chains):null;
     const identity=Q.Identity();
     const part=(bone,q,amount)=>{
       if(bone&&q)Q.SlerpToRef(identity,q,amount,bone.rotationQuaternion ||= Q.Identity());
@@ -182,6 +183,7 @@
           const sway=layer.side(.034*turn,dt,reduced)*layer.gain;
           for(const bone of layer.bones)spin(bone,-.88*sway,wave,.6*sway);
         }
+        contact.step(dt,reduced);
       }
       const want=!r ? .25 : r.grip??0;
       grip+=fast*(want-grip);
@@ -247,7 +249,7 @@
       }
       face(dt,reduced,affect,gaze);
     }
-    return basic?{step}:{step,socket,twist,measure,gaze};
+    return basic?{step}:{step,socket,twist,measure,gaze,contact};
   }
   root.DeskExpression={bind};
 })(globalThis);
