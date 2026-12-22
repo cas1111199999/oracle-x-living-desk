@@ -8,7 +8,7 @@ const {mkdirSync}=require("node:fs");
 const evidence=process.env.DESK_EVIDENCE;
 if(evidence) mkdirSync(evidence,{recursive:true});
 
-async function open(browser,width,height) {
+async function open(browser,width,height,localURL) {
   const mobile=width<600;
   const page=await browser.newPage({viewport:{width,height},isMobile:mobile,hasTouch:mobile});
   page.errors=[];
@@ -69,7 +69,16 @@ async function open(browser,width,height) {
   });
   // Test a separately assembled, private static build with the same assertions.
   // Intercept its traffic in process so models never leave this machine.
-  if (process.env.DESK_STATIC_DIR) {
+  if(localURL){
+    await page.addInitScript(()=>{
+      window.deskCollectionManifest={matched:["emma_frost","psylocke","invisible_woman","luna_snow"].map(
+        (hero,id)=>({hero,id:id+1,title:"Test rig",kind:"character",stage:"skimpy",file:"fixture.glb"}))};
+    });
+    await page.route("**/fixture.glb",route=>route.fulfill({
+      contentType:"model/gltf-binary",body:fixtureRig()}));
+    await page.route("**/private-assets/desk-private.js",route=>route.fulfill({contentType:"text/javascript",body:""}));
+    await page.goto(localURL);
+  } else if (process.env.DESK_STATIC_DIR) {
     if (process.env.GITHUB_ACTIONS) throw Error("Keep private models out of CI artifacts");
     const root=path.resolve(process.env.DESK_STATIC_DIR);
     await page.route("**/*",r=>{
@@ -99,7 +108,9 @@ async function capture(page,tag) {
 async function inspectDirector(page,width){
   const state=()=>page.evaluate(()=>{
     const {scene,agents}=probe.args;
-    return [agents.map(a=>a.look),scene.meshes.length,scene.materials.length,
+    const c=scene.activeCamera;
+    return [agents.map(a=>a.look),c.fov,c.minZ,c.upperBetaLimit,c.lowerRadiusLimit,c.upperRadiusLimit,c.targetScreenOffset.y,
+      scene.meshes.length,scene.materials.length,
       scene.skeletons.length,scene.textures.length,scene.transformNodes.length,scene.animationGroups.length];
   });
   const before=await state();
@@ -273,6 +284,39 @@ function checkWristPivots() {
     joint.src_middle_01_l.position.x+=.1;
     if(V.Distance(contact,DeskPose.palm(agent))<.07)throw Error("Knuckle motion ignored");
   }finally{root.dispose();}
+}
+
+function fixtureRig(){
+  // Attach the original three-block test geometry to the exact v1 driver.
+  const core=require("../rig-lab/rig-lab-core.js");
+  const bytes=Buffer.from(core.createOriginalTestRigGlb());
+  const g=core.validateGlbBuffer(bytes).json;
+  const {nodes,skins,scenes}=require("./fixture-rig.cjs")();
+  Object.assign(g,{nodes,skins,scenes,animations:[]});
+  return Buffer.from(core.packGlb(g,bytes.subarray(28+bytes.readUInt32LE(12))));
+}
+
+async function directorWardrobe(browser){
+  const server=require("../tools/serve-local.cjs").serve(0);
+  await require("node:events").once(server,"listening");
+  try{
+    const page=await open(browser,390,844,"http://127.0.0.1:"+server.address().port+"/");
+    const resources=()=>page.evaluate(()=>{
+      const s=probe.args.scene;
+      return [s.meshes,s.skeletons,s.textures,s.materials,s.transformNodes].map(a=>a.length);
+    });
+    const before=await resources();
+    await page.click("#stageOpen");
+    await page.fill("#intent","jacket off");
+    await page.press("#intent","Enter");
+    await page.waitForFunction(()=>probe.args.agents[0].operator.local);
+    await page.click("#stageExit");
+    await page.waitForFunction(()=>probe.args.agents.every(a=>!a.loading && a.look==="standard"));
+    assert.deepEqual(await resources(),before);
+    assert.deepEqual(page.errors,[]);
+    await page.close();
+    console.log("Director swapped and restored a local test rig.");
+  }finally{server.close();}
 }
 
 async function wardrobe(browser) {
@@ -565,6 +609,7 @@ async function interaction(browser) {
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,
     args:["--enable-unsafe-swiftshader","--enable-precise-memory-info"]});
   try {
+    if(!process.env.DESK_STATIC_DIR)await directorWardrobe(browser);
     for(const width of [390,1200]) await run(browser,width,width===390 ? 844 : 760);
     await faults(browser);
     await interaction(browser);

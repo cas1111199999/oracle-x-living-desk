@@ -2,32 +2,52 @@
 (function(root){
   "use strict";
   async function catalog(env){
-    if(!env.deskCatalogUrl&&!env.deskPrivate)return;
+    const legacy=env.deskCollectionManifest;
+    if(!env.deskCatalogUrl&&!env.deskPrivate&&!legacy&&!env.deskCatalog)return;
     try{
       const url=new URL(env.deskCatalogUrl||"./private-assets/private-catalog.json",location.href);
       if(url.origin!==location.origin&&url.protocol!=="https:")throw Error("HTTPS required");
-      const data=env.deskCatalogUrl?await (async()=>{
+      let data=env.deskCatalogUrl?await (async()=>{
         const r=await fetch(url,{redirect:"error",signal:AbortSignal.timeout(8000)});
         if(!r.ok)throw Error("Catalog unavailable");
         const text=await r.text();
         if(text.length>2000000)throw Error("Oversized catalog");
         return JSON.parse(text);
       })():env.deskPrivate;
-      const entries=[],voices={},keys=new Set();
-      for(const item of data.assets.slice(0,4096)){
-        const u=new URL(item.url,url);
-        if(u.origin!==url.origin||u.username||u.password||!/^https?:$/.test(u.protocol)||
-          !/^[a-z][a-z0-9_]{0,60}$/.test(item.hero)||!/^mod-[\w-]+$/.test(item.key)||keys.has(item.key))continue;
-        keys.add(item.key);
-        if(item.type==="model"&&/\.glb$/i.test(u.pathname))
-          entries.push([item.key,item.hero,String(item.title).slice(0,90),u.href,null,item]);
-        if(item.type==="voice"&&/\.(wav|ogg|mp3)$/i.test(u.pathname))
-          (voices[item.hero] ||= []).push({title:item.title,url:u.href});
+      const entries=[],voices=Object.create(null),keys=new Set((env.deskLooks||[]).map(row=>row[0]));
+      // Older reviewed manifests use paths relative to the page and numeric
+      // IDs. New catalogs resolve media relative to private-catalog.json.
+      if(!data)data=legacy||{};
+      const modern=Array.isArray(data.assets),base=modern||env.deskCatalogUrl?url:new URL(location.href);
+      const rows=modern?data.assets:(data.matched||Object.values(data.byHero||{}).flat());
+      const add=item=>{
+        if(!item||typeof item!=="object")return;
+        const key=String(item.key??item.id),raw=item.url||item.file;
+        if(typeof raw!=="string"||!/^(?:mod-[\w-]+|private-[a-f0-9]{16}|[0-9]+)$/.test(key)||
+          !/^[a-z][a-z0-9_]{0,60}$/.test(item.hero)||keys.has(key))return;
+        let u;
+        try{u=new URL(raw,base);}catch{return;}
+        if(u.origin!==base.origin||u.username||u.password||!/^https?:$/.test(u.protocol))return;
+        const title=String(item.title||item.hero).slice(0,90);
+        if((item.type==="model"||item.kind==="character")&&/\.glb$/i.test(u.pathname))
+          entries.push([key,item.hero,title,u.href,null,item]);
+        else if((item.type==="voice"||item.kind==="audio")&&/\.(wav|ogg|mp3)$/i.test(u.pathname))
+          (voices[item.hero] ||= []).push({title,url:u.href});
+        else return;
+        keys.add(key);
+      };
+      for(const item of rows.slice(0,4096))add(item);
+      if(!modern&&!env.deskCatalogUrl)for(const row of env.deskCatalog||[]){
+        if(!Array.isArray(row)||keys.has(row[0])||typeof row[3]!=="string")continue;
+        const u=new URL(row[3],base);
+        if(u.origin!==base.origin||!/^https?:$/.test(u.protocol)||!/.+\.glb$/i.test(u.pathname))continue;
+        entries.push([row[0],row[1],row[2],u.href]);
+        keys.add(row[0]);
       }
       if(data.motion&&!env.deskLocomotion)env.deskLocomotion=data.motion;
       env.deskAssetOrigin=url.origin;
       env.deskLooks=[...(env.deskLooks||[]),...entries];
-      env.deskVoices=voices;
+      env.deskVoices={...env.deskVoices,...voices};
     }catch{document.getElementById("motionSource").textContent="Private catalog unavailable";}
   }
   function attach(ctx){
@@ -42,6 +62,11 @@
     const restore=a=>{
       const saved=a.savedLook;
       if(!saved)return;
+      if(a.relay||a.visualReach||a.state==="reach"){
+        a.pendingLook=null;a.restoreAfterContact=true;
+        return;
+      }
+      a.restoreAfterContact=false;
       a.pendingLook=null;a.ticket++;a.lookEpoch=(a.lookEpoch||0)+1;
       if(saved.operator!==a.operator){
         a.operator.asset.dispose();
@@ -58,6 +83,7 @@
     function swap(id,key){
       const a=agents.find(x=>x.id===id);
       if(!a)return;
+      a.restoreAfterContact=false;
       if(a.savedLook&&a.savedLook.look===key)return restore(a);
       if(key===a.look&&!a.savedLook)return;
       if(!a.savedLook)a.savedLook={operator:a.operator,look:a.look,shoulder:a.shoulderR.position.clone(),
@@ -77,7 +103,8 @@
       addon?.select?.();
     }
     function enter(){
-      if(relays.reduced||snapshot||agents.some(a=>a.loading||a.pendingLook))return;
+      if(relays.reduced)return log("Director","Turn off Less motion to use the director.");
+      if(snapshot||agents.some(a=>a.loading||a.pendingLook||a.restoreAfterContact))return;
       ctx.leave();
       actor.value=(ctx.focused()||agents[0]).id;
       snapshot={target:camera.target.clone()};
@@ -139,6 +166,7 @@
     return {get active(){return !!snapshot;},exit,
       animate(dt){if(snapshot){director.pump();addon?.step(dt);}},
       step(dt){
+        for(const a of agents)if(a.restoreAfterContact)restore(a);
         if(!snapshot)return false;
         if(relays.reduced||!director.active){exit();return false;}
         director.step(dt,false);

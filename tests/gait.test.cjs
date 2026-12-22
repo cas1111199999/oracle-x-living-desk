@@ -100,6 +100,7 @@ for(const hz of [20,30,60,120]){
   test("imported walk uses distance and keeps one planted foot at "+hz+" Hz",()=>{
     const pos={x:0,z:0},gait=new FootPlanner(pos,0),soles=DeskStride.soles(soleFixture());
     const landings=[];
+    let plantedRoll=false;
     for(let i=0;i<6*hz;i++){
       const prev=gait.feet.map(f=>({...f}));
       pos.z+=1.145/hz;
@@ -107,7 +108,9 @@ for(const hz of [20,30,60,120]){
       let locked=0;
       for(const [n,f] of gait.feet.entries()){
         assert.ok(f.y>=ANKLE && f.y<ANKLE+.1);
+        assert.ok(Math.abs(f.pose.pitch)<=.31&&Math.abs(f.pose.toe)<=.34);
         if(f.y!==ANKLE)continue;
+        if(f.pose.pitch>0&&f.pose.toe<0)plantedRoll=true;
         if(prev[n].y>ANKLE)landings.push([n,f.z]);
         else{
           locked++;
@@ -117,6 +120,7 @@ for(const hz of [20,30,60,120]){
       }
       assert.ok(locked>=1);
     }
+    assert.ok(plantedRoll);
     assert.equal(landings.length,14);
     for(let i=1;i<landings.length;i++){
       assert.notEqual(landings[i][0],landings[i-1][0]);

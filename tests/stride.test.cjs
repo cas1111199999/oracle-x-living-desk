@@ -1,6 +1,7 @@
 const {test}=require("node:test");
 const assert=require("node:assert/strict");
 require("../living/strides.js");
+require("../living/natural-gait.js");
 require("../living/stride.js");
 const actor=()=>({operator:{local:true},gait:{next:0},state:"navigate",strideSpeed:1,walkStyle:"strut"});
 test("all three motion captures have finite cyclic tracks and alternating support",()=>{
@@ -19,7 +20,7 @@ for(const hz of [20,30,60])test("pelvis follows the support leg and yields to IK
   for(let i=0;i<hz;i++)m.step(1/hz,a,false);
   assert.ok(m.shift>.02 && m.roll>0);
   a.gait.swing.foot.side=1;
-  m.step(1/hz,a,false);
+  for(let i=0;i<Math.ceil(hz*.2);i++)m.step(1/hz,a,false);
   assert.ok(m.shift<-.02 && m.roll<0);
   a.relay={action:"pickup"};m.step(1/hz,a,false);
   assert.equal(Math.abs(m.shift)+Math.abs(m.roll)+Math.abs(m.twist),0);

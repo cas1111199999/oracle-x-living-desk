@@ -226,6 +226,7 @@
 <script>
   (async () => {
     "use strict";
+    if(document.getElementById("stageOpen").dataset.loopback)window.deskLocalSpeech=true;
     await DeskDirectorUI.catalog(window);
 
     // =========================================================================

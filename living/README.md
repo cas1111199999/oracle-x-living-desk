@@ -197,3 +197,15 @@ A unique walk and run PSA pair in one source folder is compiled into the private
 ```sh
 node tools/prepare-locomotion.cjs Walk_Fwd_C.psa Run_Fwd_C.psa private-assets/cycles.json Stop_Fwd_C.psa Turn_L90_C.psa Turn_R90_C.psa
 ```
+
+### Reviewing matches before conversion
+
+The single-folder command also supports a reviewed manifest. This keeps the preparation workflow from PR #13 available alongside automatic detection.
+
+```sh
+node tools/ingest-collection.cjs private-assets/source private-catalog.json
+node tools/prepare-collection.cjs private-catalog.json private-assets/source
+node tools/serve-local.cjs 8080
+```
+
+Review private-catalog.json between the first and second commands. Keep all three paths private. Use `--force` on preparation to rebuild after changing textures, maps or compiler settings. An unchanged source reuses its existing model. The local report records failures and indicates when a previous build was retained. A failed conversion leaves the last successful variant usable. Extract archives and convert unsupported audio offline. Both deskCollectionManifest and deskCatalog remain readable for older installations.

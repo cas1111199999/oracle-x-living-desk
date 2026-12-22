@@ -25,8 +25,9 @@ test("loopback serves dashboard and rejects tooling, raw files and manifests wit
   t.after(()=>server.close());
   const base="http://127.0.0.1:"+server.address().port;
   for(const url of ["/","/living/natural-gait.js"])assert.equal((await fetch(base+url)).status,200);
-  for(const url of ["/.git/config","/tools/prepare-rig.cjs","/private-assets/inbox/bad.psk","/private-assets/ingest-report.json"])
-    assert.equal((await fetch(base+url)).status,404);
+  assert.equal((await fetch(base+"/tools/prepare-rig.cjs")).status,404);
+  for(const url of ["/.git/config","/private-assets/inbox/bad.psk","/private-assets/ingest-report.json"])
+    assert.equal((await fetch(base+url)).status,403);
   assert.equal((await fetch(base,{method:"POST"})).status,405);
 });
 test("phone manifest confines voice and rig URLs to its own origin",async t=>{
@@ -46,4 +47,29 @@ test("motion discovery never combines partial, duplicate or cross-character take
   assert.deepEqual(findClips([names[0],"other/"+names[1]]),[]);
   assert.throws(()=>findClips([...names,...names.map(n=>"other/"+n)]),/Multiple/);
   assert.throws(()=>require("../tools/rig-math.cjs").babylonMath({Engine:{Version:"unknown"}}),/9.40/);
+});
+test("older bootstrap and catalog formats resolve page URLs without duplicating the roster",async t=>{
+  global.location=new URL("http://127.0.0.1:8080/");
+  t.after(()=>delete global.location);
+  const key="private-abcdef0123456789",url="./private-assets/models/"+key+".glb";
+  const env={deskCatalog:[[key,"Copy","skimpy",url]],deskCollectionManifest:{matched:[
+    {key,hero:"test",url,kind:"character",stage:"skimpy"},
+    {id:8,hero:"test",file:"voice.ogg",kind:"audio"},
+    {id:9,hero:"test",file:"https://unexpected.invalid/test.glb",kind:"character"}
+  ]}};
+  await DeskDirectorUI.catalog(env);
+  assert.equal(env.deskLooks.length,1);
+  assert.equal(env.deskLooks[0][3],new URL(url,location).href);
+  assert.equal(env.deskLooks[0][5].stage,"skimpy");
+  assert.equal(env.deskVoices.test[0].url,new URL("voice.ogg",location).href);
+});
+test("reviewed manifests cannot read paths outside their source or overwrite unrelated files",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"private-review-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const src=path.join(root,"source"),out=path.join(root,"out");
+  fs.mkdirSync(src);fs.writeFileSync(path.join(root,"outside.wav"),"external");
+  const entry={id:4,hero:"test",title:"Sample",file:"../outside.wav"};
+  const r=await prepare({matched:[entry]},src,{out});
+  assert.equal(r.errors.length,1);assert.equal(r.assets.length,0);
+  await assert.rejects(prepare({matched:[{...entry,id:"../../other"}]},src,{out}),/identity/);
 });

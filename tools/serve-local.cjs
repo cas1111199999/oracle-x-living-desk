@@ -28,15 +28,18 @@ function speech(req,res){
     child.once("error",end);child.once("close",end);
   });
 }
-function serve(req,res){
+function handle(req,res,root){
   const end=(n,data="")=>{res.writeHead(n);res.end(data);};
   const port=req.socket.localPort;
-  if(!["127.0.0.1:"+port,"localhost:"+port].includes(req.headers.host))return end(403);
+  if(!["127.0.0.1","127.0.0.1:"+port,"localhost:"+port].includes(req.headers.host))return end(403);
   if(req.method==="POST"&&req.url==="/speech")return speech(req,res);
   if(!["GET","HEAD"].includes(req.method))return end(405);
-  const file=req.url.split("?")[0].slice(1)||"index.html";
-  const allowed=/^(index\.html|operator-rig\.js|character-handoff\.js|(?:living|behaviors|handoffs|coordination|rig-lab|\.runtime)\/[\w.-]+\.(?:js|css)|private-assets\/(?:desk-private\.js|private-catalog\.json|mod-\d+-[0-9a-f]{12}\.(?:glb|ogg|wav|mp3)))$/;
-  if(!allowed.test(file))return end(404);
+  let file;
+  try{file=decodeURIComponent(req.url.split("?")[0].slice(1))||"index.html";}catch{return end(400);}
+  if(/[\\:\0]/.test(file)||file==="private-catalog.json"||
+    file.split("/").some(part=>(part.startsWith(".")&&part!==".runtime")||/[. ]$/.test(part)))return end(403);
+  const allowed=/^(index\.html|operator-rig\.js|character-handoff\.js|(?:living|behaviors|handoffs|coordination|rig-lab|\.runtime)\/[\w.-]+\.(?:js|css)|private-assets\/(?:desk-private\.js|(?:models|audio)\/private-[0-9a-f]{16}\.(?:glb|ogg|wav|mp3)|private-catalog\.json|mod-\d+-[0-9a-f]{12}\.(?:glb|ogg|wav|mp3)))$/;
+  if(!allowed.test(file))return end(file.startsWith("private-assets/")?403:404);
   const abs=path.join(root,file);
   if(!fs.existsSync(abs)||fs.realpathSync(abs)!==abs||!fs.statSync(abs).isFile())return end(404);
   res.setHeader("Content-Type",types[file.split(".").at(-1)]);
@@ -45,7 +48,7 @@ function serve(req,res){
   res.setHeader("X-Content-Type-Options","nosniff");
   if(file.endsWith("worker.js"))res.setHeader("Cross-Origin-Embedder-Policy","require-corp");
   if(file==="index.html"){
-    let html=fs.readFileSync(abs,"utf8").replace("</head>","<script>window.deskLocalSpeech=true</script></head>");
+    let html=fs.readFileSync(abs,"utf8").replace('id="stageOpen"','id="stageOpen" data-loopback="true"');
     if(fs.existsSync(path.join(root,"private-assets/desk-private.js")))
       html=html.replace("</head>",'<script src="./private-assets/desk-private.js"></script></head>');
     if(["babylon.js","babylonjs.loaders.min.js"].every(n=>fs.existsSync(path.join(root,".runtime",n)))){
@@ -58,8 +61,12 @@ function serve(req,res){
   if(req.method==="HEAD")return end(200);
   fs.createReadStream(abs).on("error",()=>res.destroy()).pipe(res);
 }
-function createServer(){return http.createServer(serve);}
-module.exports={createServer};
+function createServer(dir=root){
+  const base=fs.realpathSync(dir);
+  return http.createServer((req,res)=>handle(req,res,base));
+}
+function serve(port=8080,dir=root){return createServer(dir).listen(port,"127.0.0.1");}
+module.exports={createServer,serve};
 if(require.main===module){
   const port=Number(process.argv[2]||8080);
   createServer().listen(port,"127.0.0.1",()=>console.log("http://127.0.0.1:"+port));
