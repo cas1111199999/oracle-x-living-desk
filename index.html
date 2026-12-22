@@ -568,7 +568,7 @@
               + speed*(dt+overrun);
             this.swing={foot,x:foot.x,z:foot.z,yaw:foot.yaw,elapsed:0,
               travel:Math.min(.50,Math.max(.17,.25+ahead)),
-              duration:speed<.22 ? .18 : narrow ? .47 : Math.min(.32,.43/speed)};
+              duration:narrow ? .30+.17*Math.min(1,speed/.65) : speed<.22 ? .18 : Math.min(.32,.43/speed)};
             this.next=1-i;
             break;
           }
@@ -612,12 +612,14 @@
         // ankle target about the heel or ball BEFORE solving either leg.
         for(let i=0;i<2;i++){
           const f=this.feet[i],pose=f.pose ||= {};
-          Object.assign(pose,{x:f.x,z:f.z,y:f.y,yaw:f.yaw,side:f.side,pitch:0,toe:0});
-          if(!narrow)continue;
+          Object.assign(pose,{x:f.x,z:f.z,y:f.y,yaw:f.yaw,side:f.side});
+          if(!narrow){pose.pitch=pose.toe=0;f.landed=false;continue;}
           const shoe=soles?.[i]||{depth:.11,reach:.115};
           const swinging=moving===f;
           const roll=DeskNaturalGait.footRoll({isSwinging:swinging,progress:tick,speed,
             heelPitchOffset:shoe.heelPitchOffset||0});
+          DeskStride.joinRoll(roll,pose,dt,tick,swinging,f.landed);
+          f.landed=swinging ? tick===1 : tick<.16&&f.landed;
           pose.y=ANKLE+DeskStride.rollFoot(pose,shoe,tick,f.distance||0,speed,game,roll,swinging);
         }
         // Lower the hips when a planted leg is near extension.
@@ -880,14 +882,15 @@
           toGoal.y = 0;
           const dist = toGoal.length();
 
-          if ((this.relay||mark) && dist < (mark?.04:.012)) {
+          const radius=mark ? .04 : this.relay ? .012 : departing ? .16 : .035;
+          if ((this.relay||mark) && dist < radius) {
             const turn = angleDelta(this.root.rotation.y,(this.relay||mark).yaw);
             this.root.rotation.y += Math.max(-5*dt, Math.min(5*dt,turn));
-          } else if (departing && (dist < 0.16 || this.stateTimer <= 0)) {
+          } else if (departing && (dist < radius || this.stateTimer <= 0)) {
             this.exitPos = null;
             this.state = "idle";
             this.stateTimer = 1 + Math.random() * 2.2;
-          } else if (!mark && !this.relay && dist < 0.035) {
+          } else if (!mark && !this.relay && dist < radius) {
             this.state = "orient";
             this.stateTimer = 0.78;
           } else if (!mark && !this.relay && this.stateTimer <= 0) {
@@ -919,15 +922,18 @@
             const hurry = this.relay && dist > .5;
             const pace=this.operator?.local&&!this.relay&&this.walkStyle!=="brisk"
               ? (this.walkStyle==="cool"?1.24:1.04)+(this.speed-1.5)*.3 : this.speed;
-            const targetSpeed = Math.min(hurry ? this.speed*1.65 : pace, Math.sqrt(6 * dist)) * Math.max(0, Math.cos(turn));
+            // Plan the final landing at the same boundary that ends travel.
+            const stop=this.operator?.local&&!relays.reduced?DeskStride.approach(dist,radius,dt):null;
+            const travel=stop?.travel??dist;
+            const targetSpeed = Math.min(hurry ? this.speed*1.65 : pace, stop?.speed??Math.sqrt(6 * dist)) * Math.max(0, Math.cos(turn));
             this.strideSpeed += Math.max(-5 * dt, Math.min(3.8 * dt, targetSpeed - this.strideSpeed));
-            const speed = Math.min(this.strideSpeed, dist / Math.max(dt, 0.001));
+            const speed = Math.min(this.strideSpeed, travel / Math.max(dt, 0.001));
             vx = path.x * speed;
             vz = path.z * speed;
             this.root.position.x += vx * dt;
             this.root.position.z += vz * dt;
             DeskPose.constrain(this,allAgents,stations);
-            remaining = Math.max(0, dist - speed * dt);
+            remaining = Math.max(0, travel - speed * dt);
           }
         } else if (this.state === "orient" && this.targetStation) {
           const look = this.targetStation.root.position.subtract(this.root.position);

@@ -145,6 +145,8 @@ const listen=(s,p)=>new Promise((ok,fail)=>s.once("error",fail).listen(p,"127.0.
         assert.ok(await page.evaluate(()=>probe.agents.some(a=>a.id==="ruby"&&a.look==="fixture"&&!a.savedLook)));
         assert.deepEqual(await stats(),base);assert.deepEqual(errors,[]);
         console.log("Private wardrobe restored",base);
+        console.log("Private arrivals",await page.evaluate(require("./arrival-probe.cjs")));
+        assert.deepEqual(errors,[]);
       }
     }catch(e){
       console.dir(await page.evaluate(()=>[document.getElementById("feedback").textContent,minGap,lags,

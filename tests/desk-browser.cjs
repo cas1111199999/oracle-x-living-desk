@@ -310,6 +310,7 @@ async function directorWardrobe(browser){
     await page.fill("#intent","jacket off");
     await page.press("#intent","Enter");
     await page.waitForFunction(()=>probe.args.agents[0].operator.local);
+    console.log("Local arrivals",await page.evaluate(require("./arrival-probe.cjs")));
     await page.click("#stageExit");
     await page.waitForFunction(()=>probe.args.agents.every(a=>!a.loading && a.look==="standard"));
     assert.deepEqual(await resources(),before);

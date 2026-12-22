@@ -50,6 +50,32 @@
     }
     return Math.max(0,rise)+lift;
   }
+  // The station state machine tests a radius, but the shoe needs a target
+  // *inside* that radius. Solve d = v²/(2a) + v dt/2 for the step speed.
+  // The half-step accounts for integration before the next steering sample.
+  function approach(distance,radius,dt){
+    const travel=Math.max(0,distance-Math.max(0,radius-Math.min(.001,.25*dt*dt)));
+    const half=1.5*dt;
+    return {travel,speed:Math.sqrt(6*travel+half*half)-half};
+  }
+
+  // At the start there was no preceding stance to lift the heel. A planted
+  // foot also cannot have a heel strike unless it actually just landed.
+  function joinRoll(roll,previous,dt,t,swinging,landed){
+    if(swinging)roll.liftNorm*=ease(t/.13);
+    if(!swinging&&!landed&&roll.phase==="rolldown"){
+      roll.anklePitch=0;
+      roll.ballPitch=0;
+    }
+    const pitch=previous?.pitch||0,toe=previous?.toe||0;
+    const dp=roll.anklePitch-pitch,dq=roll.ballPitch-toe;
+    // A shared scale retains the toe counter-rotation through interruptions.
+    const ratio=dt>0?Math.max(1,Math.abs(dp)/(5*dt),Math.abs(dq)/(5.5*dt)):Infinity;
+    roll.anklePitch=pitch+dp/ratio;
+    roll.ballPitch=toe+dq/ratio;
+    return roll;
+  }
+
   function install(data){
     const limits=[750,700,4400,2500,4600,2400,8500,5800,8500,5800,3600,3600,2500,2500];
     const valid=a=>Array.isArray(a)&&a.length===14&&a.every((track,i)=>
@@ -182,5 +208,5 @@
     };
     return s;
   }
-  root.DeskStride={bind,install,soles,rollFoot};
+  root.DeskStride={bind,install,soles,rollFoot,approach,joinRoll};
 })(globalThis);

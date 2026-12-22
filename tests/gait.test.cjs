@@ -138,3 +138,41 @@ for(const hz of [20,30,60,120]){
     }
   });
 }
+
+for(const hz of [20,30,60,120]){
+  test("arrival radius and braking agree at "+hz+" Hz",()=>{
+    const dt=1/hz;
+    for(const radius of [.012,.035,.04,.16]){
+      let d=4.25,speed=0;
+      for(let i=0;i<7*hz&&d>=radius;i++){
+        const goal=DeskStride.approach(d,radius,dt);
+        const v=Math.min(speed+3.8*dt,1.145,goal.speed,goal.travel/dt);
+        assert.ok(speed-v<=5*dt+1e-9);
+        d-=v*dt;
+        speed=v;
+      }
+      assert.ok(d<radius&&d>=radius-.001001);
+      assert.ok(speed<6*dt);
+      assert.equal(DeskStride.approach(0,radius,dt).travel,0);
+    }
+  });
+  test("start, interrupted swing and flat stop respect ankle rates at "+hz+" Hz",()=>{
+    const gait=new FootPlanner({x:0,z:0},0),soles=DeskStride.soles(soleFixture());
+    const pos={x:0,z:0},dt=1/hz;
+    let moved=false;
+    for(let i=0;i<hz*3;i++){
+      const speed=i<hz?1.15:0;
+      pos.z+=speed*dt;
+      const before=gait.feet.map(f=>({...f.pose}));
+      gait.update(dt,pos,0,0,speed,speed?2:0,.064,soles);
+      for(const [k,f] of gait.feet.entries()){
+        assert.ok(Math.abs(f.pose.pitch-(before[k].pitch||0))<=5*dt+1e-9);
+        assert.ok(Math.abs(f.pose.toe-(before[k].toe||0))<=5.5*dt+1e-9);
+        if(f.pose.y>ANKLE+.025)moved=true;
+        if(!i&&f.y===ANKLE)assert.equal(f.pose.pitch,0);
+      }
+    }
+    assert.ok(moved);
+    for(const {pose} of gait.feet)assert.deepEqual([pose.pitch,pose.toe,pose.y],[0,0,ANKLE]);
+  });
+}
