@@ -97,6 +97,11 @@ function normalize(g) {
 async function convert(input,dir,output) {
   if(MeshoptSimplifier)await MeshoptSimplifier.ready;
   const {g,read}=decode(input),{nodes,joints,world,tr,source}=normalize(g);
+  // DESK_PREVIEW_ONLY=1 is for a separate derivative, never the master.
+  if(process.env.DESK_PREVIEW_ONLY==='1'){
+    const omitted=require('./preview-profile.cjs').omitDormantBodyPoses(g);
+    console.log('Preview body poses omitted:',omitted);
+  }
   const pieces=[],views=[],acc=[],images=[],textures=[],materials=[],primitives=[];
   let length=0;
   function put(bytes){
@@ -258,3 +263,4 @@ async function convert(input,dir,output) {
 }
 if(require.main===module)convert(...process.argv.slice(2)).catch(e=>{console.error(e);process.exitCode=1});
 module.exports={decode,normalize,convert};
+
