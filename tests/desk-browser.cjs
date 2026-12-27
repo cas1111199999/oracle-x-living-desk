@@ -71,12 +71,14 @@ async function open(browser,width,height,localURL) {
   // Intercept its traffic in process so models never leave this machine.
   if(localURL){
     await page.addInitScript(()=>{
+      window.deskVerifiedArchives=[5,6];
       window.deskCollectionManifest={matched:["emma_frost","psylocke","invisible_woman","luna_snow"].map(
         (hero,id)=>({hero,id:id+1,title:"Test rig",kind:"character",stage:"skimpy",file:"fixture.glb"}))};
     });
     await page.route("**/fixture.glb",route=>route.fulfill({
       contentType:"model/gltf-binary",body:fixtureRig()}));
     await page.route("**/private-assets/desk-private.js",route=>route.fulfill({contentType:"text/javascript",body:""}));
+    await page.route("**/private-assets/collection-status.js",route=>route.fulfill({contentType:"text/javascript",body:""}));
     await page.goto(localURL);
   } else if (process.env.DESK_STATIC_DIR) {
     if (process.env.GITHUB_ACTIONS) throw Error("Keep private models out of CI artifacts");
@@ -281,6 +283,9 @@ async function directorWardrobe(browser){
       const s=probe.args.scene;
       return [s.meshes,s.skeletons,s.textures,s.materials,s.transformNodes].map(a=>a.length);
     });
+    assert.match(await page.textContent("#collection summary"),/2 verified/);
+    await page.evaluate(()=>{const s=document.querySelector("#collection select");s.value="Archived";s.onchange();});
+    assert.equal(await page.locator("#collection li").count(),2);
     const before=await resources();
     await page.click("#direct");
     await page.fill("#command","jacket off");

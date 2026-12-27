@@ -1,7 +1,7 @@
 // Goon Mode & Local Director orchestrator:
 // - Staged outfit/variant progression (standard -> skimpy -> lingerie -> seminude -> nude)
 // - Layered submesh stripping (cloth_layer_1/2/3_*) + morph peel + wardrobe swap + instant restore
-// - Local hero voice-pack playback trigger + jaw envelope sync
+// - Local hero voice-pack playback on explicit command
 // - Optional local WebSocket Director client (ws://localhost:8765/director) with offline no-op
 (function (root) {
   "use strict";
@@ -26,6 +26,10 @@
       }
     }
     return layers;
+  }
+
+  function playable(url){
+    return typeof url==="string" && /^\.\/private-assets\/audio\/[\w.-]+\.(wav|ogg|mp3)$/i.test(url);
   }
 
   function create(opts) {
@@ -141,7 +145,33 @@
       onLog?.("Director", "Goon Mode active");
     }
 
+    let playing=null;
+    const nextClip=new Map();
+    function stopVoice(){
+      playing?.pause();
+      playing=null;
+    }
+    function playVoice(id){
+      const hero=root.DeskVariantCatalog?.DEFAULT_OPERATOR_HEROES[id];
+      const clips=(voicePacksByHero.get(hero)||[]).filter(c=>playable(c.url));
+      if(!active || !clips.length){
+        onLog?.("Director","No compatible voice clip for this operator.");
+        return;
+      }
+      stopVoice();
+      const i=(nextClip.get(hero)||0)%clips.length;
+      nextClip.set(hero,i+1);
+      const audio=playing=opts.createAudio?.(clips[i].url) || new root.Audio(clips[i].url);
+      audio.onended=()=>{if(playing===audio)playing=null;};
+      audio.play().catch(()=>{
+        if(playing!==audio)return;
+        playing=null;
+        onLog?.("Director","Could not play local clip.");
+      });
+    }
+
     function exit() {
+      stopVoice();
       active = false;
       restoreAll();
       cameraDirector?.engage(false);
@@ -164,6 +194,11 @@
       const s = String(text || "").trim();
       if (!s) return { handled: false };
       const targetId = focusedAgentId || agents[0]?.id;
+      if (/^(voice|stop voice|mute)$/i.test(s)) {
+        if(/^voice$/i.test(s))playVoice(targetId);
+        else stopVoice();
+        return {handled:true,actions:[s.toLowerCase()]};
+      }
       const result = { handled: false, actions: [] };
 
       if (/\b(exit|stop|restore|clothes on|reset)\b/i.test(s)) {
@@ -305,7 +340,7 @@
     };
   }
 
-  const api = { STAGES, LAYER_PATTERNS, discoverClothingLayers, create };
+  const api = { playable, STAGES, LAYER_PATTERNS, discoverClothingLayers, create };
   root.DeskGoonDirector = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);

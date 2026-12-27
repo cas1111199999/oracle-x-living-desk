@@ -121,3 +121,9 @@ input {accent-color:#5cf3d6}
 .cinematic #director {display:none}
 @media(max-width:1020px),(pointer:coarse){#director{top:190px;right:3vw}}
 @media(max-height:550px){#director{top:90px}}
+#collection {margin:12px 0;font-size:14px}
+#collection summary {color:#83ead8;cursor:pointer;padding:8px 0}
+#collection :is(input,select) {width:48%;background:#122237;color:white;border:1px solid #32536a;border-radius:6px;padding:8px;font-size:16px}
+#collection ul {list-style:none;padding:0;max-height:30dvh;overflow:auto;overscroll-behavior:contain}
+#collection li {padding:9px 0;border-bottom:1px solid #243d56;overflow-wrap:anywhere}
+#collection strong {color:#83d9fb;margin-right:6px}

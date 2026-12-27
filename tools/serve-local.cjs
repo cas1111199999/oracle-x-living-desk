@@ -1,5 +1,6 @@
 "use strict";
 const http=require("node:http"),fs=require("node:fs"),path=require("node:path");
+const scripts=["private-assets/desk-private.js","private-assets/collection-status.js"];
 const types={".html":"text/html; charset=utf-8",".css":"text/css",".js":"text/javascript",
   ".glb":"model/gltf-binary",".wav":"audio/wav",".ogg":"audio/ogg",".mp3":"audio/mpeg",
   ".json":"application/json",".png":"image/png",".jpg":"image/jpeg",".webp":"image/webp",".svg":"image/svg+xml"};
@@ -22,15 +23,17 @@ function serve(port=8080,root=path.resolve(__dirname,"..")){
       if(path.isAbsolute(rel)||rel.split(path.sep).some(s=>s.startsWith(".")))return fail(403);
       const local=rel.split(path.sep).join("/").toLowerCase();
       if(local==="private-catalog.json" || (local.startsWith("private-assets/") &&
-         local!=="private-assets/desk-private.js" && !/^private-assets\/(models|audio)\/[^/]+\.(glb|wav|mp3|ogg|bnk|wem)$/.test(local)))
+         !scripts.includes(local) && !/^private-assets\/(models|audio)\/[^/]+\.(glb|wav|mp3|ogg|bnk|wem)$/.test(local)))
         return fail(403);
       if(!fs.statSync(file).isFile())return fail(404);
       res.setHeader("Content-Type",types[path.extname(file).toLowerCase()]||"application/octet-stream");
       res.setHeader("Cache-Control","no-store");
       res.setHeader("Cross-Origin-Resource-Policy","same-origin");
       res.setHeader("X-Content-Type-Options","nosniff");
-      if(url==="/index.html" && fs.existsSync(path.join(root,"private-assets/desk-private.js"))){
-        return res.end(fs.readFileSync(file,"utf8").replace("</head>",'<script src="./private-assets/desk-private.js"></script></head>'));
+      if(url==="/index.html"){
+        const tags=scripts.filter(src=>fs.existsSync(path.join(root,src)))
+          .map(src=>'<script src="./'+src+'"></script>').join("");
+        return res.end(fs.readFileSync(file,"utf8").replace("</head>",tags+"</head>"));
       }
       fs.createReadStream(file).on("error",()=>res.destroy()).pipe(res);
     }catch{return fail(404);}

@@ -101,6 +101,13 @@
     </label>
     <div id="lookStatus" role="status">Choose a character for this operator.</div>
   </div>
+  <details id="collection" hidden>
+    <summary></summary>
+    <p></p>
+    <input type="search" aria-label="Search collection" placeholder="Title or hero">
+    <select aria-label="Collection status"><option value="">All items</option></select>
+    <ul></ul>
+  </details>
   <div id="looks"></div>
   <p><a href="./rig-lab/asset-importer/" target="_blank" rel="noopener">GLB and FBX importer</a> · <a href="./rig-lab/?operator" target="_blank" rel="noopener">Rig Lab</a></p>
   <p>Each operator keeps their role. Swaps wait for active contact to finish. Reload to restore the original team.</p>
@@ -179,6 +186,7 @@
 <script src="./character-handoff.js"></script>
 <script src="./living/natural-gait.js"></script>
 <script src="./living/variant-catalog.js"></script>
+<script src="./living/collection.js"></script>
 <script src="./living/camera-director.js"></script>
 <script src="./living/goon-director.js"></script>
 <script src="./living/strides.js"></script>
@@ -1153,6 +1161,7 @@
       goonDirector.registerVariants(agent.id,stages);
       goonDirector.registerVoicePack(hero,voices);
     }
+    DeskCollection.attach(ui("collection"),catalog);
     for(const key of Object.keys(DeskCameraDirector.PRESETS))
       ui("preset").add(new Option(key.replace(/[A-Z]/g,c=>" "+c.toLowerCase()),key));
     let savedView=null;

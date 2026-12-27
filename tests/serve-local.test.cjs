@@ -20,6 +20,9 @@ test("loopback only, optional private bootstrap, MIME and raw traversal checks",
   fs.writeFileSync(path.join(root,"index.html"),"<head></head>");
   assert.equal((await get("/")).data,"<head></head>");
   fs.mkdirSync(path.join(root,"private-assets"));
+  fs.writeFileSync(path.join(root,"private-assets","collection-status.js"),"window.deskVerifiedArchives=[];");
+  assert.match((await get("/")).data,/collection-status\.js/);
+  assert.equal((await get("/private-assets/collection-status.js")).type,"text/javascript");
   fs.mkdirSync(path.join(root,"private-assets","downloads"));
   fs.writeFileSync(path.join(root,"private-assets","downloads","test.html"),"untrusted");
   assert.equal((await get("/private-assets/downloads/test.html")).status,403);
