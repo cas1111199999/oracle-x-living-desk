@@ -8,14 +8,14 @@ const html = readFileSync(join(__dirname, "..", "index.html"), "utf8");
 const planner = html.slice(html.indexOf("const HIP ="), html.indexOf("function buildLeg("));
 const angle = html.slice(html.indexOf("function lerpAngle"), html.indexOf("const agents = ["));
 const { FootPlanner, ANKLE, HIP, angleDelta } = runInNewContext(
-  planner + angle + "\n({FootPlanner, ANKLE, HIP, angleDelta})"
+  planner + angle + "\n({FootPlanner, ANKLE, HIP, angleDelta})", {DeskNaturalGait:require("../living/natural-gait.js")}
 );
 
 for (const hz of [20, 30, 60]) {
   test("one foot supports the body through braking, walking and turning at " + hz + " Hz", () => {
     const pos = { x: 0, z: 0 };
     const gait = new FootPlanner(pos, 0);
-    let steps = 0;
+    let steps = 0, plantedRoll=false;
     let yaw = 0;
     for (let i = 0; i < 8 * hz; i++) {
       const t = i / hz;
@@ -33,7 +33,8 @@ for (const hz of [20, 30, 60]) {
       for (const [index, foot] of gait.feet.entries()) {
         const prev = before[index];
         assert.ok(foot.y >= ANKLE && foot.y <= ANKLE + 0.106);
-        assert.ok(Math.abs(foot.pitch || 0) <= 3.6 * (foot.y - ANKLE) + 1e-8);
+        assert.ok(Math.abs(foot.pitch)<=.31 && Math.abs(foot.ball)<=.34);
+        if(foot.y===ANKLE && foot.pitch>0 && foot.ball<0) plantedRoll=true;
         if (prev.y > ANKLE && foot.y === ANKLE) steps++;
         if (prev.y === ANKLE && foot.y === ANKLE) {
           assert.equal(foot.x, prev.x);
@@ -42,6 +43,7 @@ for (const hz of [20, 30, 60]) {
         }
       }
     }
+    assert.ok(plantedRoll);
     assert.ok(steps >= 12);
     assert.equal(gait.swing, null);
     for (const foot of gait.feet) {

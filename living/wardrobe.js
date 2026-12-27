@@ -41,7 +41,13 @@
   }
   function attach(agents,equip,following,log){
     const ui=id=>document.getElementById(id),picker=ui("wardrobe"),select=ui("targetAgent"),grid=ui('looks');
-    const catalog=[['standard','Desk rig','Default'],...(root.deskLooks||[])];
+    const catalog=[['standard','Desk rig','Default'],...(root.deskLooks||[]),...(root.deskCatalog||[])];
+    // A host may supply an ingestion report plus already compatible GLBs.
+    for(const file of root.deskCollectionManifest?.matched||[]){
+      const key=String(file.key||file.id),url=file.url||file.file;
+      if(file.kind==="character" && /\.glb$/i.test(url) && !catalog.some(row=>row[0]===key))
+        catalog.push([key,file.title,file.stage,url]);
+    }
     const cache=new Map(),say=s=>ui('lookStatus').textContent=s;
     const current=()=>agents.find(a=>a.id===select.value);
     for(const a of agents)select.add(new Option(a.name+" · "+a.role,a.id));
@@ -77,6 +83,12 @@
     select.onchange=render;
     ui('closeRoster').onclick=()=>picker.close();
     async function swap(a,id){
+      // Director commands use IDs. Serialize them through the contact-safe queue.
+      if(typeof a==="string"){
+        const agent=agents.find(item=>item.id===a);
+        if(agent)agent.pendingLook=!agent.loading && agent.look===id?null:id;
+        return;
+      }
       a.loading=true;
       const row=catalog.find(x=>x[0]===id);
       try{
